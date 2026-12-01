@@ -2,7 +2,7 @@ package com.gs.payment.plugin.receiver
 
 import android.content.Context
 import android.content.Intent
-import com.gs.payment.plugin.mdb.MdbCardPaymentManager
+import com.gs.payment.plugin.mdb.MdbBillPaymentManager
 import com.gs.payment.plugin.utils.Logger
 
 class FeedbackPayReceiver : BaseBroadReceiver() {
@@ -37,9 +37,8 @@ class FeedbackPayReceiver : BaseBroadReceiver() {
         }
 
         val success = stateValue == "success"
-        MdbCardPaymentManager.finishCardPayment(success) { ok, message ->
-            Logger.i(TAG, "MDB 制作反馈处理结果: ok=$ok, message=$message")
-            log("MDB 制作反馈处理结果: ok=$ok, message=$message")
-        }
+        MdbBillPaymentManager.finishPayment(success)
+        Logger.i(TAG, "MDB 纸币器制作反馈: success=$success")
+        log("MDB 纸币器制作反馈: success=$success")
     }
 }

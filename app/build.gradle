@@ -26,7 +26,7 @@ android {
             dimension "channel"
             applicationId "com.gs.payment.plugin"
             manifestPlaceholders = [
-                    appName: "PaymentPluginExample",
+                    appName: "Bill Payment",
                     permissionName: "coffeeji.permission.PAYMENT_PLUGIN"
             ]
         }
@@ -80,6 +80,8 @@ dependencies {
     implementation libs.work
     implementation libs.work.ktx
     implementation libs.xlog
+    implementation files('libs\\lib-hw-common-release.jar')
+    implementation files('libs\\lib-hw-payment-release.jar')
     testImplementation libs.junit
     androidTestImplementation libs.androidx.junit
     androidTestImplementation libs.androidx.espresso.core

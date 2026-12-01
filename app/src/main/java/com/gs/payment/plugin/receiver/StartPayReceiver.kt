@@ -2,8 +2,9 @@
 
 import android.content.Context
 import android.content.Intent
-import com.gs.payment.plugin.mdb.MdbCardPaymentManager
+import com.gs.payment.plugin.mdb.MdbBillPaymentManager
 import com.gs.payment.plugin.utils.Logger
+import com.gs.payment.plugin.utils.toYuanText
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -56,11 +57,10 @@ class StartPayReceiver : BaseBroadReceiver() {
         }
 
         val appContext = context.applicationContext
-        val itemId = toMdbItemId(productId)
-        Logger.i(TAG, "准备发起MDB刷卡支付: orderId=$orderId, amount=${amountFen}分, itemId=$itemId")
-        log("准备发起MDB刷卡支付: orderId=$orderId, amount=${amountFen}分, itemId=$itemId")
+        Logger.i(TAG, "准备发起MDB纸币器支付: orderId=$orderId, amount=${amountFen.toYuanText()}元")
+        log("准备发起MDB纸币器支付: orderId=$orderId, amount=${amountFen.toYuanText()}元")
 
-        MdbCardPaymentManager.startCardPayment(orderId, amountFen, itemId) { success, message ->
+        MdbBillPaymentManager.startPayment(orderId, amountFen) { success, message ->
             sendResult(appContext, success, message, orderMoney)
         }
     }
@@ -93,16 +93,5 @@ class StartPayReceiver : BaseBroadReceiver() {
             Logger.w(TAG, "金额转换失败: ${orderMoney}, ${e.message}")
             0L
         }
-    }
-
-    /**
-     * 与原版 lib-hw-payment PayParams.toMdbItemId 一致：productId 收窄到低 16 位，
-     * 无效值或结果为 0 时使用 1。
-     */
-    private fun toMdbItemId(productId: String?): Int {
-        val raw = productId?.toLongOrNull() ?: return 1
-        if (raw <= 0L) return 1
-        val masked = (raw and 0xFFFFL).toInt()
-        return if (masked == 0) 1 else masked
     }
 }

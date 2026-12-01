@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -18,7 +19,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.await
-import com.gs.payment.plugin.mdb.MdbCardPaymentManager
+import com.gs.payment.plugin.mdb.MdbBillPaymentManager
 import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.work.MonitoringWorker
 import kotlinx.coroutines.launch
@@ -40,36 +41,39 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.gs.payment.plugin.domain.CommandBuilder
 import com.gs.payment.plugin.utils.SerialPortConfig
+import com.gs.payment.plugin.utils.toYuanText
 import com.ok.serialport.jni.SerialPortFinder
 import com.ok.serialport.jni.model.Device
 import com.ok.serialport.utils.ByteUtils
@@ -111,6 +115,9 @@ class MainActivity : ComponentActivity() {
 
             ScrollableLogApp(logList)
         }
+        MdbBillPaymentManager.setLogListener { message ->
+            runOnUiThread { addLogMessage(message) }
+        }
         val filter = IntentFilter(LOG_ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -132,6 +139,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        MdbBillPaymentManager.setLogListener(null)
         unregisterReceiver(receiver)
     }
 
@@ -238,21 +246,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Initiate payment - Scanner
-     * This method is limited to test data communication and does not contain business logic, and payment status control needs to be controlled by the business itself
-     */
-    private fun startPayScan() {
-        val intent = Intent("com.coffeeji.payment.plugin.PAY_ACTION")
-        intent.setPackage(packageName)
-        intent.putExtra("ORDER_ID", "100001")
-        intent.putExtra("ORDER_MONEY", "0.01")
-        intent.putExtra("PRODUCT_ID", "1002001")
-        intent.putExtra("PRODUCT_NAME", "Test the product name")
-        intent.putExtra("SCAN_CODE", "a1223454565")
-        sendBroadcast(intent)
-    }
-
-    /**
      * Cancel payment
      * This method is limited to test data communication and does not contain business logic, and payment status control needs to be controlled by the business itself
      */
@@ -295,12 +288,21 @@ class MainActivity : ComponentActivity() {
         // 串口列表状态
         val serialPortList = remember { mutableStateListOf<String>() }
 
-        // MDB 等级
-        val currentMdbLevel = remember { mutableStateOf(SerialPortConfig.getMdbCardLevel(context)) }
-        val mdbLevelMenuExpanded = remember { mutableStateOf(false) }
+        // MDB 纸币器状态（lib-hw-payment）
+        val billState by MdbBillPaymentManager.uiState.collectAsState()
 
         // 选中的串口路径
         val selectedDevicePath = remember { mutableStateOf("") }
+
+        // 横竖屏：横屏四按钮一行，竖屏两行两列，文字居中并自动换行
+        val isLandscape = LocalConfiguration.current.orientation ==
+                Configuration.ORIENTATION_LANDSCAPE
+        val buttonFontSize = if (isLandscape) 12.sp else 13.sp
+        val buttonContentPadding = if (isLandscape) {
+            PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+        } else {
+            PaddingValues(horizontal = 4.dp, vertical = 10.dp)
+        }
 
         // 自动滚动到底部
         LaunchedEffect(logList.size) {
@@ -366,19 +368,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        fun selectMdbLevel(level: Int) {
-            if (level != 2 && level != 3) return
-            val old = currentMdbLevel.value
-            currentMdbLevel.value = level
-            SerialPortConfig.saveMdbCardLevel(context, level)
-            Logger.i(TAG, "MDB等级设置: $old -> $level")
-            addLogMessage("MDB等级设置: $old -> $level，开始重新初始化")
-            MdbCardPaymentManager.changeCardLevelAndReinitialize(level) { ok, message ->
-                Logger.i(TAG, message)
-                addLogMessage(message)
-            }
-        }
-
         Scaffold(
             topBar = {
                 TopAppBar(
@@ -405,39 +394,6 @@ class MainActivity : ComponentActivity() {
                                     imageVector = Icons.Default.Edit,
                                     contentDescription = "Edit Serial Port",
                                     tint = Color.Black
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            TextButton(
-                                onClick = { mdbLevelMenuExpanded.value = true },
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Text(
-                                    text = "MDB刷卡器级别 ${currentMdbLevel.value}",
-                                    fontSize = 13.sp,
-                                    color = Color.Black
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = mdbLevelMenuExpanded.value,
-                                onDismissRequest = { mdbLevelMenuExpanded.value = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Level 2") },
-                                    onClick = {
-                                        mdbLevelMenuExpanded.value = false
-                                        selectMdbLevel(2)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Level 3") },
-                                    onClick = {
-                                        mdbLevelMenuExpanded.value = false
-                                        selectMdbLevel(3)
-                                    }
                                 )
                             }
                         }
@@ -508,49 +464,112 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                @Composable
+                fun ActionButton(
+                    text: String,
+                    onClick: () -> Unit,
+                    modifier: Modifier = Modifier
+                ) {
+                    Button(
+                        onClick = onClick,
+                        modifier = modifier,
+                        contentPadding = buttonContentPadding
+                    ) {
+                        Text(
+                            text = text,
+                            modifier = Modifier.fillMaxWidth(),
+                            fontSize = buttonFontSize,
+                            textAlign = TextAlign.Center,
+                            softWrap = true
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = {
-                            startPay()
-                        }
-                    ) {
-                        Text("Initiate payments")
-                    }
+                    Text(
+                        text = "${billState.payState} · Price=${billState.priceFen.toYuanText()} yuan · " +
+                                "Balance=${billState.balanceFen.toYuanText()} yuan · " +
+                                "Cash=${billState.accumulatedFen.toYuanText()} yuan\n" +
+                                billState.hint.ifEmpty {
+                                    "Validator level ${billState.config?.featureLevel ?: "-"} · " +
+                                            "${billState.config?.billAmountFenMap?.size ?: 0} denominations · " +
+                                            "Change unit ${billState.changeUnitFen.toYuanText()} yuan"
+                                },
+                        fontSize = 12.sp
+                    )
+                }
 
-                    Button(
-                        onClick = {
-                            startPayScan()
-                        }
+                if (isLandscape) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Initiate payments-Scanner")
+                        ActionButton(
+                            text = "Initiate payments",
+                            onClick = { startPay() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ActionButton(
+                            text = "Cancel payment",
+                            onClick = { cancelPay() },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ActionButton(
+                            text = "Feedback payment-success",
+                            onClick = { feedbackPay(true) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ActionButton(
+                            text = "Feedback payment-Fail",
+                            onClick = { feedbackPay(false) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-
-                    Button(
-                        onClick = {
-                            cancelPay()
-                        }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Cancel payment")
-                    }
-
-                    Button(
-                        onClick = {
-                            feedbackPay(true)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ActionButton(
+                                text = "Initiate payments",
+                                onClick = { startPay() },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ActionButton(
+                                text = "Cancel payment",
+                                onClick = { cancelPay() },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    ) {
-                        Text("Feedback payment-success")
-                    }
-                    Button(
-                        onClick = {
-                            feedbackPay(false)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ActionButton(
+                                text = "Feedback payment-success",
+                                onClick = { feedbackPay(true) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            ActionButton(
+                                text = "Feedback payment-Fail",
+                                onClick = { feedbackPay(false) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
-                    ) {
-                        Text("Feedback payment-Fail")
                     }
                 }
             }

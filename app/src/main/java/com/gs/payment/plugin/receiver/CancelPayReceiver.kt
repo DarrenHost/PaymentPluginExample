@@ -2,7 +2,7 @@ package com.gs.payment.plugin.receiver
 
 import android.content.Context
 import android.content.Intent
-import com.gs.payment.plugin.mdb.MdbCardPaymentManager
+import com.gs.payment.plugin.mdb.MdbBillPaymentManager
 import com.gs.payment.plugin.utils.Logger
 
 class CancelPayReceiver : BaseBroadReceiver() {
@@ -25,8 +25,8 @@ class CancelPayReceiver : BaseBroadReceiver() {
         log("PAY_CANCEL_ACTION received. ORDER_ID=$orderId")
         log("PAY_CANCEL_ACTION received. ORDER_MONEY=$orderMoney")
 
-        // MDB 刷卡：撤销等待批准中的 Vend，并结束当前会话。
-        MdbCardPaymentManager.cancelCardPayment()
-        log("已请求取消MDB刷卡支付")
+        // MDB 纸币器：发送停止收钞指令并退回收到的纸币。
+        MdbBillPaymentManager.cancelPayment()
+        log("已发送停止收钞指令并请求取消MDB纸币器支付")
     }
 }

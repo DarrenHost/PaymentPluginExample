@@ -3,7 +3,6 @@ package com.gs.payment.plugin.domain
 import com.gs.payment.plugin.mdb.MdbCallback
 import com.gs.payment.plugin.mdb.MdbCommand
 import com.gs.payment.plugin.mdb.MdbHex
-import com.gs.payment.plugin.mdb.event.MdbEventDispatcher
 import com.gs.payment.plugin.utils.Logger
 import com.ok.serialport.OkSerialPort
 import com.ok.serialport.data.Request
@@ -27,7 +26,6 @@ object SerialPortManager {
     private var serialClient: OkSerialPort? = null
     private var devicePath: String? = null
     private var baudRate: Int? = null
-    private var mdbEventProcess: ResponseProcess? = null
 
     /**
      * 打开串口
@@ -42,7 +40,6 @@ object SerialPortManager {
 
         this.devicePath = devicePath
         this.baudRate = baudRate
-        mdbEventProcess = null
 
         serialClient = OkSerialPort.Builder()
             .devicePath(devicePath)
@@ -75,6 +72,7 @@ object SerialPortManager {
             }
 
             override fun onResponse(data: ByteArray) {
+                if (data.size == 2 && data[0] == 0x30.toByte() && data[1] == 0x09.toByte()) return
                 Logger.i("SerialPortManager", "接收数据: ${bytesToHex(data)}")
             }
         })
@@ -91,34 +89,10 @@ object SerialPortManager {
     }
 
     /**
-     * 注册唯一的 MDB 推送事件分发器，重复注册前会先移除旧进程。
-     */
-    fun registerMdbEventDispatcher(dispatcher: MdbEventDispatcher): Boolean {
-        if (!isConnected()) {
-            return false
-        }
-        unregisterMdbEventDispatcher()
-        val process = dispatcher.createResponseProcess()
-        serialClient?.addProcess(process)
-        mdbEventProcess = process
-        return true
-    }
-
-    fun unregisterMdbEventDispatcher() {
-        mdbEventProcess?.let { process ->
-            if (serialClient?.isConnect() == true) {
-                serialClient?.removeProcess(process)
-            }
-        }
-        mdbEventProcess = null
-    }
-
-    /**
      * 关闭串口
      */
     fun closeSerialPort() {
         serialClient?.disconnect()
-        mdbEventProcess = null
         serialClient = null
         devicePath = null
         baudRate = null
