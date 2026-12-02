@@ -45,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,10 +69,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.gs.payment.plugin.domain.CommandBuilder
+import com.gs.payment.plugin.receiver.PaymentHttpNotifier
+import com.gs.payment.plugin.utils.HttpAmountConfig
 import com.gs.payment.plugin.utils.SerialPortConfig
 import com.gs.payment.plugin.utils.toYuanText
 import com.ok.serialport.jni.SerialPortFinder
@@ -294,6 +298,14 @@ class MainActivity : ComponentActivity() {
         // 选中的串口路径
         val selectedDevicePath = remember { mutableStateOf("") }
 
+        // HTTP 通知地址状态
+        val currentHttpUrl = remember {
+            mutableStateOf(HttpAmountConfig.getUrl(context))
+        }
+        val showHttpDialog = remember { mutableStateOf(false) }
+        val httpUrlInput = remember { mutableStateOf(currentHttpUrl.value) }
+        val httpUrlError = remember { mutableStateOf("") }
+
         // 横竖屏：横屏四按钮一行，竖屏两行两列，文字居中并自动换行
         val isLandscape = LocalConfiguration.current.orientation ==
                 Configuration.ORIENTATION_LANDSCAPE
@@ -424,6 +436,35 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .background(Color.White)
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (currentHttpUrl.value.isEmpty()) {
+                            "HTTP Notify URL: Not set"
+                        } else {
+                            "HTTP Notify URL: ${currentHttpUrl.value}"
+                        },
+                        modifier = Modifier.weight(1f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(onClick = {
+                        httpUrlInput.value = currentHttpUrl.value
+                        httpUrlError.value = ""
+                        showHttpDialog.value = true
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit HTTP URL"
+                        )
+                    }
+                }
+
                 if (logList.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -581,7 +622,7 @@ class MainActivity : ComponentActivity() {
                 onDismissRequest = { showDialog.value = false },
                 title = {
                     Text(
-                        text = "选择串口路径",
+                        text = "Select Serial Port Path",
                         fontWeight = FontWeight.Bold
                     )
                 },
@@ -593,7 +634,7 @@ class MainActivity : ComponentActivity() {
                                 .height(200.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("正在加载串口列表...")
+                            Text("Loading...")
                         }
                     } else {
                         LazyColumn(
@@ -635,6 +676,62 @@ class MainActivity : ComponentActivity() {
                 },
                 dismissButton = {
                     TextButton(onClick = { showDialog.value = false }) {
+                        Text("取消")
+                    }
+                }
+            )
+        }
+
+        // HTTP 通知地址设置对话框
+        if (showHttpDialog.value) {
+            AlertDialog(
+                onDismissRequest = { showHttpDialog.value = false },
+                title = {
+                    Text(
+                        text = "Set HTTP Notify URL",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = httpUrlInput.value,
+                            onValueChange = {
+                                httpUrlInput.value = it
+                                httpUrlError.value = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("HTTP URL") },
+                            placeholder = { Text("http://192.168.1.10:8080/pay") },
+                            singleLine = true
+                        )
+                        if (httpUrlError.value.isNotEmpty()) {
+                            Text(
+                                text = httpUrlError.value,
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val url = httpUrlInput.value.trim()
+                        if (url.isEmpty() || PaymentHttpNotifier.isValidUrl(url)) {
+                            HttpAmountConfig.saveUrl(context, url)
+                            currentHttpUrl.value = url
+                            httpUrlError.value = ""
+                            showHttpDialog.value = false
+                        } else {
+                            httpUrlError.value = "请输入有效的 http:// 或 https:// 地址"
+                        }
+                    }) {
+                        Text("保存")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showHttpDialog.value = false }) {
                         Text("取消")
                     }
                 }

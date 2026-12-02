@@ -60,7 +60,7 @@ class StartPayReceiver : BaseBroadReceiver() {
         Logger.i(TAG, "准备发起MDB纸币器支付: orderId=$orderId, amount=${amountFen.toYuanText()}元")
         log("准备发起MDB纸币器支付: orderId=$orderId, amount=${amountFen.toYuanText()}元")
 
-        MdbBillPaymentManager.startPayment(orderId, amountFen) { success, message ->
+        MdbBillPaymentManager.startPayment(orderId, productName.orEmpty(), amountFen) { success, message ->
             sendResult(appContext, success, message, orderMoney)
         }
     }

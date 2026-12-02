@@ -6,7 +6,9 @@ import com.gs.lib.hw.payment.mdb.event.MdbEventDispatcher
 import com.gs.lib.hw.payment.mdb.model.BillConfig
 import com.gs.lib.hw.payment.mdb.model.MdbDeviceState
 import com.gs.payment.plugin.domain.LocalAccount
+import com.gs.payment.plugin.receiver.BillOrderInfo
 import com.gs.payment.plugin.receiver.PaymentBroadcast
+import com.gs.payment.plugin.receiver.PaymentHttpNotifier
 import com.gs.payment.plugin.utils.Logger
 import com.gs.payment.plugin.utils.toYuanText
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +80,8 @@ object MdbBillPaymentManager {
 
     private var flowState = PayFlowState.IDLE
     private var sessionOpen = false
+    private var currentOrderId = ""
+    private var currentProductName = ""
     private var priceFen = 0L
     private var cashFen = 0L
     private var totalFen = 0L
@@ -160,6 +164,18 @@ object MdbBillPaymentManager {
         PaymentBroadcast.notifyBillAmount(faceFen)
         updateState()
 
+        if (creditFen > 0L) {
+            PaymentHttpNotifier.notifyOrderInfo(
+                BillOrderInfo(
+                    balanceFen = LocalAccount.getBalanceFen(),
+                    inputFen = creditFen,
+                    orderId = currentOrderId,
+                    productName = currentProductName,
+                    priceFen = priceFen
+                )
+            )
+        }
+
         if (creditFen > 0L && faceFen >= priceFen && !resultSent) {
             emitLog("读取面额 ${faceFen.toYuanText()}元 ≥ 商品价格 ${priceFen.toYuanText()}元，回传支付结果")
             sendResult(true, "支付成功，开始制作")
@@ -168,8 +184,15 @@ object MdbBillPaymentManager {
     }
 
     /** 发起支付：读取本地余额 B，进入待支付并开启收钞通道。 */
-    fun startPayment(orderId: String, price: Long, onResult: (Boolean, String) -> Unit) {
+    fun startPayment(
+        orderId: String,
+        productName: String,
+        price: Long,
+        onResult: (Boolean, String) -> Unit
+    ) {
         scope.launch {
+            currentOrderId = orderId
+            currentProductName = productName
             if (!HwMdbTransport.isConnected()) {
                 emitLog("发起支付失败: MDB串口未连接")
                 paymentCallback = onResult
@@ -319,6 +342,8 @@ object MdbBillPaymentManager {
 
     private fun finishSession() {
         sessionOpen = false
+        currentOrderId = ""
+        currentProductName = ""
         priceFen = 0L
         cashFen = 0L
         totalFen = 0L

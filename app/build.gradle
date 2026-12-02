@@ -26,7 +26,7 @@ android {
             dimension "channel"
             applicationId "com.gs.payment.plugin"
             manifestPlaceholders = [
-                    appName: "Bill Payment",
+                    appName: "Cash Payment",
                     permissionName: "coffeeji.permission.PAYMENT_PLUGIN"
             ]
         }
