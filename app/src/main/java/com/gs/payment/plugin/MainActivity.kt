@@ -129,10 +129,10 @@ class MainActivity : ComponentActivity() {
             registerReceiver(receiver, filter)
         }
 
-        // 启动PaymentService（如果未启动）
+        // Start PaymentService (if not running)
         startPaymentServiceIfNeeded()
         
-        // 启动MonitoringWorker（如果未启动）
+        // Start MonitoringWorker (if not running)
         startMonitoringWorkerIfNeeded()
 
         val command = CommandBuilder.buildTestCommand { b, s ->
@@ -159,19 +159,19 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 启动PaymentService（如果未启动）
+     * Start PaymentService (if not already running)
      */
     private fun startPaymentServiceIfNeeded() {
         if (!isPaymentServiceRunning()) {
-            Logger.i(TAG, "PaymentService未运行，启动服务")
+            Logger.i(TAG, "PaymentService is not running. Starting service")
             PaymentService.start(this)
         } else {
-            Logger.i(TAG, "PaymentService已在运行")
+            Logger.i(TAG, "PaymentService is already running")
         }
     }
 
     /**
-     * 检查PaymentService是否在运行
+     * Check whether PaymentService is running
      */
     private fun isPaymentServiceRunning(): Boolean {
         return try {
@@ -182,13 +182,13 @@ class MainActivity : ComponentActivity() {
                 serviceInfo.service.className == serviceClassName
             }
         } catch (e: Exception) {
-            Logger.e(TAG, "检查PaymentService运行状态异常", e)
+            Logger.e(TAG, "Failed to check PaymentService running status", e)
             false
         }
     }
 
     /**
-     * 启动MonitoringWorker（如果未启动）
+     * Start MonitoringWorker (if not running)
      */
     private fun startMonitoringWorkerIfNeeded() {
         lifecycleScope.launch {
@@ -202,24 +202,24 @@ class MainActivity : ComponentActivity() {
                 }
                 
                 if (!isRunning) {
-                    Logger.i(TAG, "MonitoringWorker未运行，启动监控任务")
+                    Logger.i(TAG, "MonitoringWorker is not running. Starting monitoring task")
                     startMonitoringWorker()
                 } else {
-                    Logger.i(TAG, "MonitoringWorker已在运行")
+                    Logger.i(TAG, "MonitoringWorker is already running")
                 }
             } catch (e: Exception) {
-                Logger.e(TAG, "检查MonitoringWorker运行状态异常，尝试启动", e)
+                Logger.e(TAG, "Failed to check MonitoringWorker running status. Attempting to start", e)
                 startMonitoringWorker()
             }
         }
     }
 
     /**
-     * 启动MonitoringWorker监控任务
+     * Start the MonitoringWorker monitoring task
      */
     private fun startMonitoringWorker() {
         try {
-            // 每15分钟检查一次PaymentService是否在运行
+            // Check every 15 minutes whether PaymentService is running
             val request = PeriodicWorkRequestBuilder<MonitoringWorker>(
                 15, TimeUnit.MINUTES
             ).setInitialDelay(30, TimeUnit.SECONDS).build()
@@ -229,9 +229,9 @@ class MainActivity : ComponentActivity() {
                 ExistingPeriodicWorkPolicy.KEEP,
                 request
             )
-            Logger.i(TAG, "启动MonitoringWorker监控任务")
+            Logger.i(TAG, "Starting MonitoringWorker monitoring task")
         } catch (e: Exception) {
-            Logger.e(TAG, "启动MonitoringWorker失败", e)
+            Logger.e(TAG, "Failed to start MonitoringWorker", e)
         }
     }
 
@@ -281,24 +281,24 @@ class MainActivity : ComponentActivity() {
         val lazyListState = rememberLazyListState()
         val coroutineScope = rememberCoroutineScope()
         
-        // 串口路径状态
+        // Serial port path state
         val currentDevicePath = remember { 
             mutableStateOf(SerialPortConfig.getDevicePath(context)) 
         }
         
-        // 对话框显示状态
+        // Dialog visibility state
         val showDialog = remember { mutableStateOf(false) }
         
-        // 串口列表状态
+        // Serial port list state
         val serialPortList = remember { mutableStateListOf<String>() }
 
-        // MDB 纸币器状态（lib-hw-payment）
+        // MDB bill validator state (lib-hw-payment)
         val billState by MdbBillPaymentManager.uiState.collectAsState()
 
-        // 选中的串口路径
+        // Selected serial port path
         val selectedDevicePath = remember { mutableStateOf("") }
 
-        // HTTP 通知地址状态
+        // HTTP notification URL state
         val currentHttpUrl = remember {
             mutableStateOf(HttpAmountConfig.getUrl(context))
         }
@@ -306,7 +306,7 @@ class MainActivity : ComponentActivity() {
         val httpUrlInput = remember { mutableStateOf(currentHttpUrl.value) }
         val httpUrlError = remember { mutableStateOf("") }
 
-        // 横竖屏：横屏四按钮一行，竖屏两行两列，文字居中并自动换行
+        // Landscape: four buttons in one row; portrait: two rows and two columns, centered text with automatic wrapping
         val isLandscape = LocalConfiguration.current.orientation ==
                 Configuration.ORIENTATION_LANDSCAPE
         val buttonFontSize = if (isLandscape) 12.sp else 13.sp
@@ -316,14 +316,14 @@ class MainActivity : ComponentActivity() {
             PaddingValues(horizontal = 4.dp, vertical = 10.dp)
         }
 
-        // 自动滚动到底部
+        // Auto-scroll to the bottom
         LaunchedEffect(logList.size) {
             if (logList.isNotEmpty()) {
                 lazyListState.animateScrollToItem(logList.size - 1)
             }
         }
         
-        // 加载串口列表
+        // Load the serial port list
         LaunchedEffect(showDialog.value) {
             if (showDialog.value) {
                 serialPortList.clear()
@@ -337,13 +337,13 @@ class MainActivity : ComponentActivity() {
                                     serialPortList.add(it.file.absolutePath)
                                 }
                             } else {
-                                // 如果没有找到串口，添加默认值
+                                // If no serial ports are found, add the default value
                                 serialPortList.add(SerialPortConfig.getDefaultDevicePath())
                             }
                             selectedDevicePath.value = currentDevicePath.value
                         }
                     } catch (e: Exception) {
-                        Logger.e(TAG, "获取串口列表失败", e)
+                        Logger.e(TAG, "Failed to get the serial port list", e)
                         withContext(Dispatchers.Main) {
                             serialPortList.add(SerialPortConfig.getDefaultDevicePath())
                             selectedDevicePath.value = currentDevicePath.value
@@ -353,28 +353,28 @@ class MainActivity : ComponentActivity() {
             }
         }
         
-        // 处理串口选择确认
+        // Handle serial port selection confirmation
         fun onConfirmSerialPortSelection() {
             if (selectedDevicePath.value.isNotEmpty()) {
-                // 保存配置
+                // Save configuration
                 SerialPortConfig.saveDevicePath(context, selectedDevicePath.value)
                 currentDevicePath.value = selectedDevicePath.value
                 
-                // 关闭对话框
+                // Dismiss the dialog
                 showDialog.value = false
                 
-                // 重启服务
+                // Restart the service
                 coroutineScope.launch {
                     try {
-                        // 停止服务
+                        // Stop the service
                         PaymentService.stop(context)
-                        // 等待服务停止
+                        // Wait for the service to stop
                         kotlinx.coroutines.delay(500)
-                        // 启动服务
+                        // Start the service
                         PaymentService.start(context)
-                        Logger.i(TAG, "串口路径已更新为: ${selectedDevicePath.value}，服务已重启")
+                        Logger.i(TAG, "Serial port path updated to: ${selectedDevicePath.value}; service restarted")
                     } catch (e: Exception) {
-                        Logger.e(TAG, "重启服务失败", e)
+                        Logger.e(TAG, "Failed to restart the service", e)
                     }
                 }
             }
@@ -390,7 +390,7 @@ class MainActivity : ComponentActivity() {
                         )
                     },
                     actions = {
-                        // 串口路径显示和编辑
+                        // Display and edit the serial port path
                         Row(
                             modifier = Modifier.padding(end = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -616,7 +616,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         
-        // 串口选择对话框
+        // Serial port selection dialog
         if (showDialog.value) {
             AlertDialog(
                 onDismissRequest = { showDialog.value = false },
@@ -671,18 +671,18 @@ class MainActivity : ComponentActivity() {
                         onClick = { onConfirmSerialPortSelection() },
                         enabled = selectedDevicePath.value.isNotEmpty()
                     ) {
-                        Text("确认")
+                        Text("OK")
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showDialog.value = false }) {
-                        Text("取消")
+                        Text("Cancel")
                     }
                 }
             )
         }
 
-        // HTTP 通知地址设置对话框
+        // HTTP notification URL settings dialog
         if (showHttpDialog.value) {
             AlertDialog(
                 onDismissRequest = { showHttpDialog.value = false },
@@ -702,7 +702,6 @@ class MainActivity : ComponentActivity() {
                             },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("HTTP URL") },
-                            placeholder = { Text("http://192.168.1.10:8080/pay") },
                             singleLine = true
                         )
                         if (httpUrlError.value.isNotEmpty()) {
@@ -724,15 +723,15 @@ class MainActivity : ComponentActivity() {
                             httpUrlError.value = ""
                             showHttpDialog.value = false
                         } else {
-                            httpUrlError.value = "请输入有效的 http:// 或 https:// 地址"
+                            httpUrlError.value = "Please enter a valid http:// or https:// URL"
                         }
                     }) {
-                        Text("保存")
+                        Text("Save")
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showHttpDialog.value = false }) {
-                        Text("取消")
+                        Text("Cancel")
                     }
                 }
             )

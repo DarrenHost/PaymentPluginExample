@@ -138,7 +138,7 @@ object MdbBillPaymentManager {
         val faceFen = bill.config?.billAmountFenMap?.get(event.typeKey) ?: 0L
         val before = bill.accumFen.get()
 
-        if (flowState != PayFlowState.WAIT_PAY || !sessionOpen) {
+        if (!sessionOpen) {
             // 非支付会话内的投币直接沉淀到本地账户，避免资金丢失。
             bill.applyAccepted(event)
             val amount = bill.accumFen.get() - before
@@ -151,6 +151,15 @@ object MdbBillPaymentManager {
                 emitLog("$description，非会话投币未入账")
             }
             PaymentBroadcast.notifyBillAmount(faceFen)
+            updateState()
+            return
+        }
+
+        if (flowState != PayFlowState.WAIT_PAY) {
+            // 会话仍开启但已停止收钞（BREWING/PAYOUT/SAVE_BALANCE/DONE），
+            // 此时上报多为同一张纸币的迟到或重复事件；若再次入账，
+            // 会把同一笔现金重复沉淀到本地账户。
+            emitLog("$description，会话内非收钞阶段上报，已忽略以避免重复入账")
             updateState()
             return
         }
