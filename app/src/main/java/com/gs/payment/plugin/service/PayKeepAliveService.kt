@@ -1,0 +1,373 @@
+package com.gs.payment.plugin.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.gs.lib.hw.payment.params.PayType
+import com.gs.payment.plugin.GeekPalette
+import com.gs.payment.plugin.R
+import com.gs.payment.plugin.mdb.MdbBillPaymentManager
+import com.gs.payment.plugin.receiver.StartPayReceiver
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+object PayContract {
+    const val EXTRA_ORDER_MONEY = "ORDER_MONEY"
+    const val EXTRA_PRODUCT_NAME = "PRODUCT_NAME"
+    const val EXTRA_SCAN_CODE = "SCAN_CODE"
+}
+
+/**
+ * Functional verification helper: persistent foreground service.
+ * Android 12+ blocks starting activities or foreground services from the background, so this uses
+ * TYPE_APPLICATION_OVERLAY to show the payment method list when a payment request arrives.
+ */
+class PayKeepAliveService : Service() {
+
+    private var windowManager: WindowManager? = null
+    private var overlayView: View? = null
+
+    private val showReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == SHOW_INPUT_ACTION) {
+                showOverlay(
+                    orderId = intent.getStringExtra("ORDER_ID") ?: "",
+                    orderMoney = intent.getStringExtra(PayContract.EXTRA_ORDER_MONEY) ?: "",
+                    productName = intent.getStringExtra(PayContract.EXTRA_PRODUCT_NAME) ?: "",
+                    scanCode = intent.getStringExtra(PayContract.EXTRA_SCAN_CODE) ?: ""
+                )
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WindowManager::class.java)
+        ContextCompat.registerReceiver(
+            this,
+            showReceiver,
+            IntentFilter(SHOW_INPUT_ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification())
+        if (intent?.hasExtra("ORDER_ID") == true) {
+            showOverlay(
+                orderId = intent.getStringExtra("ORDER_ID") ?: "",
+                orderMoney = intent.getStringExtra(PayContract.EXTRA_ORDER_MONEY) ?: "",
+                productName = intent.getStringExtra(PayContract.EXTRA_PRODUCT_NAME) ?: "",
+                scanCode = intent.getStringExtra(PayContract.EXTRA_SCAN_CODE) ?: ""
+            )
+        }
+        return START_STICKY
+    }
+
+    private fun showOverlay(
+        orderId: String,
+        orderMoney: String,
+        productName: String,
+        scanCode: String
+    ) {
+        if (!Settings.canDrawOverlays(this)) {
+            sendResult(false, "no overlay permission", orderMoney, "", "", orderId)
+            return
+        }
+        removeOverlay()
+        val root = buildOverlayView(orderId, orderMoney, productName, scanCode)
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        overlayView = root
+        try {
+            windowManager?.addView(root, params)
+        } catch (t: Throwable) {
+            sendResult(false, "add overlay failed: ${t.message}", orderMoney, "", "", orderId)
+        }
+    }
+
+    private fun buildOverlayView(
+        orderId: String,
+        orderMoney: String,
+        productName: String,
+        scanCode: String
+    ): View {
+        val dp = { n: Int -> (resources.displayMetrics.density * n).toInt() }
+
+        val root = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(GeekPalette.SCRIM)
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(GeekPalette.PANEL)
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), GeekPalette.NEON_DIM)
+            }
+            setPadding(dp(22), dp(22), dp(22), dp(22))
+            elevation = dp(12).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER
+                val margin = dp(24)
+                setMargins(margin, margin, margin, margin)
+            }
+        }
+
+        card.addView(
+            TextView(this).apply {
+                text = "Select Payment Method"
+                textSize = 22f
+                setTextColor(GeekPalette.TEXT_PRIMARY)
+                setPadding(0, 0, 0, dp(4))
+            }
+        )
+        card.addView(
+            View(this).apply {
+                setBackgroundColor(GeekPalette.NEON)
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(3)).apply {
+                    bottomMargin = dp(14)
+                }
+            }
+        )
+
+        fun addInfo(label: String) {
+            card.addView(
+                TextView(this).apply {
+                    text = label
+                    textSize = 13f
+                    setTextColor(GeekPalette.TEXT_SECONDARY)
+                    setPadding(0, 0, 0, dp(4))
+                }
+            )
+        }
+
+        card.addView(
+            TextView(this).apply {
+                text = "¥$orderMoney"
+                textSize = 26f
+                setTextColor(GeekPalette.NEON)
+                setPadding(0, dp(2), 0, dp(8))
+            }
+        )
+        if (productName.isNotBlank()) addInfo("Product: $productName")
+        if (scanCode.isNotBlank()) addInfo("Scan: $scanCode")
+
+        fun addPaymentOption(title: String, method: String, iconRes: Int) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = GradientDrawable().apply {
+                    setColor(GeekPalette.FIELD)
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), GeekPalette.NEON_DIM)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(12) }
+                setOnClickListener {
+                    Log.i(TAG, "Payment method selected: $method")
+                    removeOverlay()
+                    startMdbPayment(method, orderId, orderMoney, productName)
+                }
+            }
+
+            row.addView(
+                ImageView(this).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(GeekPalette.NEON)
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                        marginEnd = dp(14)
+                    }
+                    contentDescription = title
+                }
+            )
+
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            texts.addView(
+                TextView(this).apply {
+                    text = title
+                    textSize = 16f
+                    setTextColor(GeekPalette.TEXT_PRIMARY)
+                }
+            )
+            row.addView(texts)
+            row.addView(
+                TextView(this).apply {
+                    text = "›"
+                    textSize = 24f
+                    setTextColor(GeekPalette.NEON)
+                    setPadding(dp(8), 0, 0, 0)
+                }
+            )
+            card.addView(row)
+        }
+
+        addPaymentOption("Cash Payment", METHOD_CASH, R.mipmap.ic_pay_cash)
+        addPaymentOption("Card Payment", METHOD_CARD, R.mipmap.ic_pay_card)
+
+        card.addView(
+            Button(this).apply {
+                text = "Cancel"
+                isAllCaps = false
+                setTextColor(GeekPalette.DANGER)
+                background = GradientDrawable().apply {
+                    setColor(GeekPalette.FIELD)
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), GeekPalette.DANGER)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(18) }
+                setOnClickListener {
+                    MdbBillPaymentManager.cancelPayment()
+                    sendResult(false, "user cancel", orderMoney, "", "", orderId)
+                    removeOverlay()
+                }
+            }
+        )
+
+        root.addView(card)
+        return root
+    }
+
+    private fun startMdbPayment(
+        method: String,
+        orderId: String,
+        orderMoney: String,
+        productName: String
+    ) {
+        val amountFen = parseAmountFen(orderMoney)
+        if (amountFen <= 0L) {
+            sendResult(false, "invalid orderMoney", orderMoney, "", "", orderId)
+            return
+        }
+        val payType = if (method == METHOD_CARD) PayType.CARD else PayType.CASH
+        Log.i(TAG, "Start MDB payment. type=$payType, order=$orderId, amountFen=$amountFen")
+        MdbBillPaymentManager.startPayment(
+            orderId = orderId,
+            productName = productName,
+            price = amountFen,
+            onResult = { success, message ->
+                sendResult(success, message, orderMoney, "", "", orderId)
+            },
+            method = payType
+        )
+    }
+
+    private fun parseAmountFen(value: String): Long = try {
+        BigDecimal(value)
+            .movePointRight(2)
+            .setScale(0, RoundingMode.HALF_UP)
+            .toLong()
+    } catch (e: Exception) {
+        Log.w(TAG, "Invalid amount: $value", e)
+        0L
+    }
+
+    private fun removeOverlay() {
+        overlayView?.let {
+            try {
+                windowManager?.removeView(it)
+            } catch (_: Throwable) {
+            }
+            overlayView = null
+        }
+    }
+
+    private fun sendResult(
+        success: Boolean,
+        message: String,
+        money: String,
+        account: String,
+        password: String,
+        orderId: String
+    ) {
+        val out = Intent(StartPayReceiver.RESULT_ACTION)
+            .putExtra("STATE", if (success) "success" else "fail")
+            .putExtra("MESSAGE", message)
+            .putExtra("MONEY", money)
+            .putExtra("ACCOUNT", account)
+            .putExtra("PASSWORD", password)
+            .putExtra("ORDER_ID", orderId)
+        sendBroadcast(out)
+    }
+
+    private fun buildNotification(): Notification {
+        val channelId = "pay_keepalive_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                channelId,
+                "Payment Keep-Alive Service",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+        return NotificationCompat.Builder(this, channelId)
+            .setContentTitle("Payment Keep-Alive Enabled")
+            .setContentText("Choose a payment method when a payment request arrives in the background")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    override fun onDestroy() {
+        removeOverlay()
+        unregisterReceiver(showReceiver)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        private const val TAG = "PaymentPlugin.Overlay"
+        const val SHOW_INPUT_ACTION = "com.coffeeji.payment.plugin.SHOW_INPUT_ACTION"
+        const val LOG_ACTION = "com.gs.payment.plugin.LOG_ACTION"
+        const val LOG_MESSAGE_KEY = "LOG_MESSAGE_KEY"
+        const val METHOD_CASH = "CASH"
+        const val METHOD_CARD = "CARD"
+        private const val NOTIFICATION_ID = 1003
+    }
+}

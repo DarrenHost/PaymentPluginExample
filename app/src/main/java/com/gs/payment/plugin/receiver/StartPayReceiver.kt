@@ -2,11 +2,11 @@
 
 import android.content.Context
 import android.content.Intent
-import com.gs.payment.plugin.mdb.MdbBillPaymentManager
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.gs.payment.plugin.service.PayContract
+import com.gs.payment.plugin.service.PayKeepAliveService
 import com.gs.payment.plugin.utils.Logger
-import com.gs.payment.plugin.utils.toYuanText
-import java.math.BigDecimal
-import java.math.RoundingMode
 
 class StartPayReceiver : BaseBroadReceiver() {
 
@@ -26,18 +26,15 @@ class StartPayReceiver : BaseBroadReceiver() {
 
         val orderId = intent.getStringExtra("ORDER_ID")
         val orderMoney = intent.getStringExtra("ORDER_MONEY")
-        val productId = intent.getStringExtra("PRODUCT_ID")
         val productName = intent.getStringExtra("PRODUCT_NAME")
         val scanCode = intent.getStringExtra("SCAN_CODE")
         Logger.i(TAG, "PAY_ACTION received. ORDER_ID=$orderId")
         Logger.i(TAG, "PAY_ACTION received. ORDER_MONEY=$orderMoney")
-        Logger.i(TAG, "PAY_ACTION received. PRODUCT_ID=$productId")
         Logger.i(TAG, "PAY_ACTION received. PRODUCT_NAME=$productName")
         Logger.i(TAG, "PAY_ACTION received. SCAN_CODE=$scanCode")
 
         log("PAY_ACTION received. ORDER_ID=$orderId")
         log("PAY_ACTION received. ORDER_MONEY=$orderMoney")
-        log("PAY_ACTION received. PRODUCT_ID=$productId")
         log("PAY_ACTION received. PRODUCT_NAME=$productName")
         log("PAY_ACTION received. SCAN_CODE=$scanCode")
 
@@ -50,18 +47,24 @@ class StartPayReceiver : BaseBroadReceiver() {
             return
         }
 
-        val amountFen = parseAmountFen(orderMoney)
-        if (amountFen <= 0) {
-            sendResult(context, false, "invalid orderMoney", "")
-            return
-        }
-
-        val appContext = context.applicationContext
-        Logger.i(TAG, "准备发起MDB纸币器支付: orderId=$orderId, amount=${amountFen.toYuanText()}元")
-        log("准备发起MDB纸币器支付: orderId=$orderId, amount=${amountFen.toYuanText()}元")
-
-        MdbBillPaymentManager.startPayment(orderId, productName.orEmpty(), amountFen) { success, message ->
-            sendResult(appContext, success, message, orderMoney)
+        // 在后台收到支付广播后，启动常驻服务并用 TYPE_APPLICATION_OVERLAY 展示支付方式选择
+        try {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, PayKeepAliveService::class.java)
+            )
+            val showIntent = Intent(PayKeepAliveService.SHOW_INPUT_ACTION).apply {
+                putExtra("ORDER_ID", orderId)
+                putExtra(PayContract.EXTRA_ORDER_MONEY, orderMoney)
+                putExtra(PayContract.EXTRA_PRODUCT_NAME, productName)
+                putExtra(PayContract.EXTRA_SCAN_CODE, scanCode)
+            }
+            context.sendBroadcast(showIntent)
+            log("Forwarded SHOW_INPUT_ACTION to PayKeepAliveService (overlay)")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to forward SHOW_INPUT_ACTION", t)
+            log("Failed to forward SHOW_INPUT_ACTION: ${t.message}")
+            sendResult(context, false, "forward failed", orderMoney.orEmpty())
         }
     }
 
@@ -80,18 +83,5 @@ class StartPayReceiver : BaseBroadReceiver() {
             "Sending PAY_STATE_ACTION: status=${if (success) "success" else "fail"}, message=$message, money=$money"
         )
         ctx.sendBroadcast(out)
-    }
-
-    /** 金额字符串转分，避免 Double 精度误差。 */
-    private fun parseAmountFen(orderMoney: String): Long {
-        return try {
-            BigDecimal(orderMoney)
-                .movePointRight(2)
-                .setScale(0, RoundingMode.HALF_UP)
-                .toLong()
-        } catch (e: Exception) {
-            Logger.w(TAG, "金额转换失败: ${orderMoney}, ${e.message}")
-            0L
-        }
     }
 }

@@ -1,6 +1,6 @@
 # Payment plugin debugging
 
-Android 支付插件示例。当前支付通道为 **MDB 纸币器**，使用 `lib-hw-payment-release.jar` 中的 `MdbBillController` / `MdbEventDispatcher` 完成收钞、入账与找零；原 MDB 刷卡器（Cashless）实现已移除。
+Android 支付插件示例。当前支付通道为 **MDB 现金/刷卡支付**，使用 `lib-hw-payment-release.jar` 中的 `HardwarePayment` 完成收钞、刷卡、找零与退款。
 
 ## 1. 依赖
 
@@ -23,13 +23,10 @@ Android 支付插件示例。当前支付通道为 **MDB 纸币器**，使用 `l
 | `receiver/CancelPayReceiver.kt` | 接收 `PAY_CANCEL_ACTION`，取消并退款 |
 | `receiver/FeedbackPayReceiver.kt` | 接收 `MAKE_STATE_ACTION`，处理制作结果 |
 | `receiver/PaymentBroadcast.kt` | 金额回传广播契约，向外部 APP 回传纸币金额 |
-| `mdb/MdbBillPaymentManager.kt` | 纸币器支付会话管理：初始化、收钞、入账、退款 |
-| `mdb/HwMdbTransport.kt` | 把 jar 的 `MdbTransport` 桥接到本工程的 `SerialPortManager` |
-| `domain/SerialPortManager.kt` | OkSerialPort 单例封装，收发字节与注册全局事件进程 |
+| `mdb/MdbBillPaymentManager.kt` | 基于 `HardwarePayment` 的支付会话管理：现金/刷卡、入账、找零与退款 |
+| `domain/DelimiterStickPacketHandle.kt` | MDB 的 `\r\n` 拆包与 ASCII 十六进制帧解析 |
 | `domain/LocalAccount.kt` | 本地账户余额（分）读写，处理找零失败后的余额沉淀 |
 | `receiver/BootReceiver.kt`、`work/*` | 开机自启与周期性服务监控 |
-
-`CommandBuilder` 中保留的支付命令/结果监听为旧串口协议调试代码，不参与当前 MDB 纸币器流程。
 
 ## 3. 启动与初始化流程
 
@@ -40,18 +37,14 @@ MainActivity.onCreate / BootReceiver
 PaymentService.start()
         │  onStartCommand()
         ▼
-SerialPortManager.openSerialPort(path, 9600)
-        │  串口路径来自 SerialPortConfig，默认 /dev/ttyS3
-        ▼
 MdbBillPaymentManager.prepare()
-        ├─ HwMdbTransport.registerEventDispatcher(jar 的 MdbEventDispatcher)
-        │     └─ 向 OkSerialPort 注册全局 ResponseProcess，接收纸币器主动上报
-        ├─ 订阅 dispatcher.events（BillAccepted / BillStatus）
-        └─ 等待串口连接（最多 2s）→ bill.initialize()
-              └─ BillSetup → BillChangeEnable → BillChangeUnit
+        ├─ 读取 SerialPortConfig 串口路径，默认 /dev/ttyS3
+        ├─ HardwarePayment.create(EMBEDDED, PayVersion.MDB)
+        ├─ connect() 建立串口连接
+        └─ initializePaymentDevices()
 ```
 
-`PaymentService` 为前台服务，`START_STICKY`；`onDestroy()` 会关闭纸币器会话并关闭串口，同时通过 `RestartWatchWorker` 延时 10 秒尝试拉起服务。开机由 `BootReceiver` 延时 10 秒启动服务，`MonitoringWorker` 每 15 分钟检查服务是否存活。
+`PaymentService` 为前台服务，`START_STICKY`；`onDestroy()` 会断开 `HardwarePayment` 会话，同时通过 `RestartWatchWorker` 延时 10 秒尝试拉起服务。开机由 `BootReceiver` 延时 10 秒启动服务，`MonitoringWorker` 每 15 分钟检查服务是否存活。
 
 ## 4. 支付状态机
 

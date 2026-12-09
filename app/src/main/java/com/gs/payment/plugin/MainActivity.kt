@@ -7,8 +7,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
 import com.gs.payment.plugin.utils.Logger
@@ -73,14 +75,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.gs.payment.plugin.domain.CommandBuilder
+import androidx.core.content.ContextCompat
 import com.gs.payment.plugin.receiver.PaymentHttpNotifier
+import com.gs.payment.plugin.service.PayKeepAliveService
 import com.gs.payment.plugin.utils.HttpAmountConfig
 import com.gs.payment.plugin.utils.SerialPortConfig
 import com.gs.payment.plugin.utils.toYuanText
 import com.ok.serialport.jni.SerialPortFinder
 import com.ok.serialport.jni.model.Device
-import com.ok.serialport.utils.ByteUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,12 +137,34 @@ class MainActivity : ComponentActivity() {
         // Start MonitoringWorker (if not running)
         startMonitoringWorkerIfNeeded()
 
-        val command = CommandBuilder.buildTestCommand { b, s ->
-        }
-        val hexStr = ByteUtils.byteArrToHexStr(command.data)
-        Logger.i(TAG, hexStr)
+        // 悬浮窗权限
+        requestOverlayPermission()
+        // 常驻前台服务
+        toggleKeepAliveService()
+    }
+    /**
+     * 启用常驻前台服务。常驻后，插件在后台收到 PAY_ACTION 广播时
+     */
+    private fun toggleKeepAliveService() {
+        val intent = Intent(this, PayKeepAliveService::class.java)
+        ContextCompat.startForegroundService(this, intent)
     }
 
+    /**
+     * 跳转到系统“在其他应用上层显示”设置页，授予 SYSTEM_ALERT_WINDOW 权限。
+     * 悬浮窗弹窗依赖该权限；Android 6+ 需用户手动授予。
+     */
+    private fun requestOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) {
+            addLogMessage("悬浮窗权限已授予")
+        } else {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        }
+    }
     override fun onDestroy() {
         super.onDestroy()
         MdbBillPaymentManager.setLogListener(null)

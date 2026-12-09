@@ -13,9 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.gs.payment.plugin.R
-import com.gs.payment.plugin.domain.SerialPortManager
 import com.gs.payment.plugin.mdb.MdbBillPaymentManager
-import com.gs.payment.plugin.utils.SerialPortConfig
 import com.gs.payment.plugin.work.RestartWatchWorker
 import java.util.concurrent.TimeUnit
 
@@ -53,11 +51,7 @@ class PaymentService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 从配置读取串口路径
-        val devicePath = SerialPortConfig.getDevicePath(this)
-        // 打开串口
-        SerialPortManager.openSerialPort(devicePath, 9600)
-        // 关联 MDB 纸币器（lib-hw-payment-release.jar）
+        // HardwarePayment 根据配置自行连接串口并初始化硬件支付设备
         MdbBillPaymentManager.prepare()
         return START_STICKY
     }
@@ -92,9 +86,8 @@ class PaymentService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // 关闭串口并复位 MDB 纸币器会话
+        // 断开 HardwarePayment 并复位会话
         MdbBillPaymentManager.close()
-        SerialPortManager.closeSerialPort()
         // 启动重启任务
         restartWork(this)
     }
