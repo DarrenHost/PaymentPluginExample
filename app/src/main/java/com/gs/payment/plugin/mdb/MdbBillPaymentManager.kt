@@ -37,11 +37,13 @@ import kotlinx.coroutines.sync.withLock
 
 private const val TAG = "MdbBillPaymentManager"
 
-/** 支付状态机：空闲 → 待支付 → 资金校验 → 制作 → 找零/退款 → 余额沉淀 → 完成 → 空闲 */
+/** 当前设备只有纸币器和刷卡器，不启用硬币器。 */
+private const val COIN_DEVICE_SUPPORTED = false
+
+/** 支付状态机：空闲、等待支付、冲泡中、支付中、退款中、保存余额、完成。 */
 enum class PayFlowState {
     IDLE,
     WAIT_PAY,
-    CHECK,
     BREWING,
     PAYOUT,
     REFUND,
@@ -104,7 +106,8 @@ object MdbBillPaymentManager {
     private var paymentCallback: ((Boolean, String) -> Unit)? = null
     private var resultSent = false
     private var awaitingFinish = false
-    private var balanceDeducted = false
+    private var balanceChargedFen = 0L
+    private var hardwarePaymentStarted = false
     private var settlementDone = false
 
     fun setLogListener(listener: ((String) -> Unit)?) {
@@ -126,7 +129,7 @@ object MdbBillPaymentManager {
         val payment = HardwarePayment.create(config)
         hardware = payment
 
-        emitLog("硬件支付初始化: 串口=$path, 协议=${PayVersion.MDB}")
+        emitLog("硬件支付初始化: 串口=$path, 协议=${PayVersion.MDB}, 投币器=${if (COIN_DEVICE_SUPPORTED) "启用" else "不启用"}")
         payment.connect(object : OnConnectListener {
             override fun onConnected(path: String) {
                 emitLog("硬件支付连接成功: $path")
@@ -179,9 +182,16 @@ object MdbBillPaymentManager {
                 resultSent = false
                 sessionOpen = true
                 awaitingFinish = false
-                balanceDeducted = false
+                balanceChargedFen = 0L
+                hardwarePaymentStarted = false
                 settlementDone = false
-                startBalanceFen = if (method == PayType.CASH) LocalAccount.getBalanceFen() else 0L
+                val availableBalance = LocalAccount.getBalanceFen()
+                // 余额足够时现金/刷卡都直接余额支付；余额不足时刷卡不使用余额。
+                startBalanceFen = when {
+                    availableBalance >= price -> availableBalance
+                    method == PayType.CASH -> availableBalance
+                    else -> 0L
+                }
                 totalFen = startBalanceFen
 
                 hintText = "Balance ${startBalanceFen.toYuanText()} yuan, remaining " +
@@ -192,16 +202,24 @@ object MdbBillPaymentManager {
                             "本地余额 B=${startBalanceFen.toYuanText()}元; $hintText"
                 )
 
-                if (payType == PayType.CASH && startBalanceFen >= price) {
-                    LocalAccount.setBalanceFen(0L)
-                    balanceDeducted = true
+                if (startBalanceFen >= price) {
+                    // 余额足够：现金/刷卡都直接制作，不进入 MDB 硬件流程。
+                    val remaining = startBalanceFen - price
+                    LocalAccount.setBalanceFen(remaining)
+                    balanceChargedFen = price
                     awaitingFinish = true
-                    transition(PayFlowState.BREWING, "余额已足够支付，无需投钞")
+                    changeFen = 0L
+                    transition(
+                        PayFlowState.BREWING,
+                        "余额支付（方式=$payType）P=${price.toYuanText()}元，" +
+                                "剩余余额=${remaining.toYuanText()}元"
+                    )
                     sendResult(true, "支付成功，开始制作")
                     return@withLock
                 }
 
                 dueFen = price - startBalanceFen
+                hardwarePaymentStarted = true
                 val params = PayParams(payType, orderId, dueFen / 100.0, 1L)
                 emitLog("发起硬件支付: 方式=$payType, 应收=${dueFen.toYuanText()}元")
                 payment.pay(params, paidCallback(orderId), amountCallback())
@@ -214,7 +232,11 @@ object MdbBillPaymentManager {
             scope.launch {
                 mutex.withLock {
                     if (!sessionOpen || awaitingFinish) return@withLock
-                    val paidAmount = data.realPayQty ?: data.payQty ?: dueFen
+                    val paidAmount = if (COIN_DEVICE_SUPPORTED) {
+                        data.realPayQty ?: data.payQty ?: dueFen
+                    } else {
+                        (data.billQty ?: 0L) + (data.cardQty ?: 0L)
+                    }
                     cashFen = paidAmount.coerceAtLeast(0L)
                     totalFen = cashFen + startBalanceFen
                     changeFen = if (payType == PayType.CASH) {
@@ -225,12 +247,12 @@ object MdbBillPaymentManager {
 
                     if (payType == PayType.CASH) {
                         LocalAccount.setBalanceFen(0L)
-                        balanceDeducted = true
+                        balanceChargedFen = startBalanceFen
                     }
                     awaitingFinish = true
                     emitLog("硬件支付完成: 订单=$orderId, 方式=$payType, 实收 C=${cashFen.toYuanText()}元, " +
                             "应找零 R=${changeFen.toYuanText()}元")
-                    transition(PayFlowState.BREWING, "T=${totalFen.toYuanText()}元，等待制作反馈")
+                    transition(PayFlowState.BREWING, "累计到账=${totalFen.toYuanText()}元（现金+余额抵扣），等待制作反馈")
                     sendResult(true, "支付成功，开始制作")
                 }
             }
@@ -246,7 +268,7 @@ object MdbBillPaymentManager {
                         override fun onCall(data: Boolean) = Unit
                         override fun onFailure(exception: Exception) = Unit
                     })
-                    settle(cashFen, 0L)
+                    settle(cashFen, 0L, "退款")
                     finishSession()
                 }
             }
@@ -255,7 +277,11 @@ object MdbBillPaymentManager {
 
     private fun amountCallback() = object : Callback<PayAmountResponse> {
         override fun onCall(data: PayAmountResponse) {
-            val amount = data.sum().coerceAtLeast(0L)
+            val amount = if (COIN_DEVICE_SUPPORTED) {
+                data.sum()
+            } else {
+                data.billQty + data.cardQty
+            }.coerceAtLeast(0L)
             scope.launch {
                 mutex.withLock {
                     if (!sessionOpen || awaitingFinish) return@withLock
@@ -293,10 +319,15 @@ object MdbBillPaymentManager {
                 if (!sessionOpen) return@withLock
                 sendResult(false, "支付已取消")
 
+                if (!hardwarePaymentStarted) {
+                    finishLocalPayment(false)
+                    return@withLock
+                }
+
                 val payment = hardware
                 if (payment == null) {
                     restoreBalanceIfNeeded()
-                    settle(cashFen, 0L)
+                    settle(cashFen, 0L, "退款")
                     finishSession()
                     return@withLock
                 }
@@ -308,9 +339,9 @@ object MdbBillPaymentManager {
                                 restoreBalanceIfNeeded()
                                 if (data) {
                                     transition(PayFlowState.REFUND, "取消支付，现金已退回")
-                                    settle(0L, 0L)
+                                    transition(PayFlowState.DONE, "交易结束")
                                 } else {
-                                    settle(cashFen, 0L)
+                                    settle(cashFen, 0L, "退款")
                                 }
                                 finishSession()
                             }
@@ -322,7 +353,7 @@ object MdbBillPaymentManager {
                             mutex.withLock {
                                 emitLog("取消支付失败: ${exception.message}")
                                 restoreBalanceIfNeeded()
-                                settle(cashFen, 0L)
+                                settle(cashFen, 0L, "退款")
                                 finishSession()
                             }
                         }
@@ -341,15 +372,26 @@ object MdbBillPaymentManager {
                     return@withLock
                 }
 
+                if (!hardwarePaymentStarted) {
+                    // 纯余额支付没有硬件会话，不需要调用 finishTransaction。
+                    finishLocalPayment(success)
+                    return@withLock
+                }
+
                 val payment = hardware
                 if (payment == null) {
                     if (!success) restoreBalanceIfNeeded()
-                    settle(if (success) changeFen else cashFen, 0L)
+                    settle(
+                        if (success) changeFen else cashFen,
+                        0L,
+                        if (success) "找零" else "退款"
+                    )
                     finishSession()
                     return@withLock
                 }
 
                 val expected = if (success) changeFen else cashFen
+                val action = if (success) "找零" else "退款"
                 val params = PayFinishParams(
                     success,
                     null,
@@ -358,13 +400,13 @@ object MdbBillPaymentManager {
                     SettlementMoment.ON_COMPLETE,
                     1
                 )
-                emitLog("提交硬件结算: 方式=$payType, success=$success, 应处理=${expected.toYuanText()}元")
+                emitLog("提交硬件结算: 方式=$payType, success=$success, 应$action=${expected.toYuanText()}元")
                 payment.finishTransaction(params, object : Callback<Boolean> {
                     override fun onCall(data: Boolean) {
                         scope.launch {
                             mutex.withLock {
                                 if (!success) restoreBalanceIfNeeded()
-                                settle(expected, if (data) expected else 0L)
+                                settle(expected, if (data) expected else 0L, action)
                                 finishSession()
                             }
                         }
@@ -373,9 +415,15 @@ object MdbBillPaymentManager {
                     override fun onFailure(exception: Exception) {
                         scope.launch {
                             mutex.withLock {
-                                emitLog("硬件结算失败: ${exception.message}")
+                                if (!COIN_DEVICE_SUPPORTED && success && expected > 0L) {
+                                    emitLog("未配置投币器，找零未完成: ${exception.message}；" +
+                                            if (payType == PayType.CASH) "未退金额转入本地账户"
+                                            else "刷卡金额未写入本地账户")
+                                } else {
+                                    emitLog("硬件结算失败: ${exception.message}")
+                                }
                                 if (!success) restoreBalanceIfNeeded()
-                                settle(expected, 0L)
+                                settle(expected, 0L, action)
                                 finishSession()
                             }
                         }
@@ -385,33 +433,66 @@ object MdbBillPaymentManager {
         }
     }
 
-    /** 交易取消或失败时，把已扣除的本地余额还回账户。 */
+    /** 交易取消或失败时，把本次实际扣除的本地余额还回账户。 */
     private fun restoreBalanceIfNeeded() {
-        if (!balanceDeducted) return
-        balanceDeducted = false
-        if (startBalanceFen > 0L) {
-            val balance = LocalAccount.deposit(startBalanceFen)
-            emitLog("恢复本地余额: B=${startBalanceFen.toYuanText()}元, " +
-                    "当前余额=${balance.toYuanText()}元")
-        }
+        if (balanceChargedFen <= 0L) return
+        val charged = balanceChargedFen
+        balanceChargedFen = 0L
+        val balance = LocalAccount.deposit(charged)
+        emitLog("本地余额: 恢复=${charged.toYuanText()}元, " +
+                "当前余额=${balance.toYuanText()}元")
     }
 
-    private fun settle(amountFen: Long, dispensedFen: Long) {
+    /** 纯余额支付：没有硬件找零/退款，直接结束本地会话。 */
+    private fun finishLocalPayment(success: Boolean) {
+        if (success) {
+            emitLog("余额支付完成，当前余额=${LocalAccount.getBalanceFen().toYuanText()}元")
+        } else {
+            restoreBalanceIfNeeded()
+            transition(PayFlowState.REFUND, "余额支付取消/失败，余额已恢复")
+        }
+        transition(PayFlowState.DONE, "交易结束")
+        finishSession()
+    }
+
+    private fun settle(amountFen: Long, dispensedFen: Long, action: String) {
         if (settlementDone) return
         settlementDone = true
+
+        if (amountFen <= 0L && dispensedFen <= 0L) {
+            transition(PayFlowState.DONE, "无需$action，交易结清")
+            return
+        }
+
         val remainder = (amountFen - dispensedFen).coerceAtLeast(0L)
-        transition(
-            if (remainder > 0L) PayFlowState.SAVE_BALANCE else PayFlowState.PAYOUT,
-            "结算: 应处理=${amountFen.toYuanText()}元, 已处理=${dispensedFen.toYuanText()}元"
-        )
-        if (remainder > 0L && payType == PayType.CASH) {
-            val balance = LocalAccount.deposit(remainder)
-            emitLog("异常记录: 交易未结清金额=${remainder.toYuanText()}元，已沉淀到本地账户，" +
-                    "当前余额=${balance.toYuanText()}元")
-        } else if (remainder > 0L) {
-            emitLog("刷卡交易未结清金额=${remainder.toYuanText()}元，未写入本地账户")
-        } else {
-            emitLog("资金结清: 应处理=${amountFen.toYuanText()}元，已处理=${dispensedFen.toYuanText()}元")
+        val nextState = when {
+            remainder > 0L -> PayFlowState.SAVE_BALANCE
+            action == "退款" -> PayFlowState.REFUND
+            else -> PayFlowState.PAYOUT
+        }
+
+        when {
+            remainder > 0L && payType == PayType.CASH -> {
+                val balance = LocalAccount.deposit(remainder)
+                transition(
+                    nextState,
+                    "未结清: 应=${amountFen.toYuanText()}元, 实=${dispensedFen.toYuanText()}元, " +
+                            "未退=${remainder.toYuanText()}元已转入本地账户, 当前余额=${balance.toYuanText()}元"
+                )
+            }
+            remainder > 0L -> {
+                transition(
+                    nextState,
+                    "未结清: 应=${amountFen.toYuanText()}元, 实=${dispensedFen.toYuanText()}元, " +
+                            "刷卡金额未写入本地账户"
+                )
+            }
+            else -> {
+                transition(
+                    nextState,
+                    "$action: 应=${amountFen.toYuanText()}元, 实=${dispensedFen.toYuanText()}元"
+                )
+            }
         }
         transition(PayFlowState.DONE, "交易结束")
     }
@@ -419,7 +500,8 @@ object MdbBillPaymentManager {
     private fun finishSession() {
         sessionOpen = false
         awaitingFinish = false
-        balanceDeducted = false
+        balanceChargedFen = 0L
+        hardwarePaymentStarted = false
         settlementDone = false
         payType = PayType.CASH
         currentOrderId = ""

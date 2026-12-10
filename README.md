@@ -1,13 +1,18 @@
 # Payment plugin debugging
 
-Android 支付插件示例。当前支付通道为 **MDB 现金/刷卡支付**，使用 `lib-hw-payment-release.jar` 中的 `HardwarePayment` 完成收钞、刷卡、找零与退款。
+Android 支付插件示例。当前设备为 **MDB 纸币器 + 刷卡器，无投币器**，使用 `lib-hw-payment-release.jar` 中的 `HardwarePayment` 完成现金收钞、刷卡、找零与退款。
+
+支付方式通过常驻悬浮窗选择：
+
+- `Cash Payment`：余额 + 纸币
+- `Card Payment`：余额足够时直接余额支付；余额不足时全额走 MDB 刷卡
 
 ## 1. 依赖
 
 | 依赖 | 作用 |
 | --- | --- |
-| `app/libs/lib-hw-payment-release.jar` | MDB 支付协议库，提供纸币器控制器、事件分发器、命令模型 |
-| `app/libs/lib-hw-common-release.jar` | payment jar 的依赖库（Logger、MdbFrameType 等公共类），必须同时引入 |
+| `app/libs/lib-hw-payment-release.jar` | MDB 支付协议库，提供 `HardwarePayment`、纸币器/刷卡器/硬币器控制器 |
+| `app/libs/lib-hw-common-release.jar` | payment jar 的依赖库（Logger、Transport 等公共类），必须同时引入 |
 | `com.github.chyi-dev:ok-serialport` | 串口连接与粘包处理（AAR，含 so） |
 | WorkManager / XLog | 服务保活监控 / 日志 |
 
@@ -17,15 +22,16 @@ Android 支付插件示例。当前支付通道为 **MDB 现金/刷卡支付**�
 
 | 文件 | 职责 |
 | --- | --- |
-| `MainActivity.kt` | 调试界面、日志展示、串口路径切换、广播测试入口 |
-| `service/PaymentService.kt` | 前台服务，打开串口并关联 MDB 纸币器 |
-| `receiver/StartPayReceiver.kt` | 接收 `PAY_ACTION`，发起纸币支付 |
+| `MainActivity.kt` | 调试界面、日志展示、串口路径切换、悬浮窗权限、广播测试入口 |
+| `service/PaymentService.kt` | 前台服务，初始化 `HardwarePayment` 并保持串口连接 |
+| `service/PayKeepAliveService.kt` | 常驻前台服务 + `TYPE_APPLICATION_OVERLAY` 支付方式悬浮窗 |
+| `receiver/StartPayReceiver.kt` | 接收 `PAY_ACTION`，启动常驻服务并展示支付方式选择 |
 | `receiver/CancelPayReceiver.kt` | 接收 `PAY_CANCEL_ACTION`，取消并退款 |
 | `receiver/FeedbackPayReceiver.kt` | 接收 `MAKE_STATE_ACTION`，处理制作结果 |
 | `receiver/PaymentBroadcast.kt` | 金额回传广播契约，向外部 APP 回传纸币金额 |
-| `mdb/MdbBillPaymentManager.kt` | 基于 `HardwarePayment` 的支付会话管理：现金/刷卡、入账、找零与退款 |
+| `mdb/MdbBillPaymentManager.kt` | 基于 `HardwarePayment` 的支付会话管理：现金/刷卡、余额、找零与退款 |
 | `domain/DelimiterStickPacketHandle.kt` | MDB 的 `\r\n` 拆包与 ASCII 十六进制帧解析 |
-| `domain/LocalAccount.kt` | 本地账户余额（分）读写，处理找零失败后的余额沉淀 |
+| `domain/LocalAccount.kt` | 本地账户余额（分）读写：余额抵扣、交易失败后恢复、现金找零未结清沉淀 |
 | `receiver/BootReceiver.kt`、`work/*` | 开机自启与周期性服务监控 |
 
 ## 3. 启动与初始化流程
@@ -39,96 +45,112 @@ PaymentService.start()
         ▼
 MdbBillPaymentManager.prepare()
         ├─ 读取 SerialPortConfig 串口路径，默认 /dev/ttyS3
-        ├─ HardwarePayment.create(EMBEDDED, PayVersion.MDB)
+        ├─ HardwarePayment.create(
+        │      HardwarePaymentConfig(
+        │          TransportMode.EMBEDDED,
+        │          ConnectConfig(path, 9600, DelimiterStickPacketHandle()),
+        │          PayVersion.MDB
+        │      )
+        │  )
         ├─ connect() 建立串口连接
         └─ initializePaymentDevices()
 ```
 
 `PaymentService` 为前台服务，`START_STICKY`；`onDestroy()` 会断开 `HardwarePayment` 会话，同时通过 `RestartWatchWorker` 延时 10 秒尝试拉起服务。开机由 `BootReceiver` 延时 10 秒启动服务，`MonitoringWorker` 每 15 分钟检查服务是否存活。
 
-## 4. 支付状态机
-
-变量定义：
-
-- `P`：商品价（`ORDER_MONEY` 转分）
-- `B`：本地账户余额（`LocalAccount`，SharedPreferences 持久化）
-- `C`：本次投币金额（MDB 纸币器上报面额累加）
-- `T = C + B`：可用于支付的资金总额
-- `R = T - P`：找零金额
-
-内部计算统一以“分”存储以保证精度；界面展示、提示语、日志和广播金额统一转换为“元”（保留两位小数）。
+## 4. 支付流程
 
 ```
-[空闲 IDLE]
-   │ 选商品 P
-   ▼
-[待支付 WAIT_PAY] ──读取余额 B──▶ 展示「余额 B，尚需投币 P-B」
-   │ 纸币器实收 C（MDB 上报面额）
-   ▼
-[资金校验 CHECK]
-   ├─ T = C + B ≥ P ──▶ [制作中 BREWING]
-   └─ T < P ─────────▶ 回到 [待支付 WAIT_PAY]
-
-[制作中 BREWING]
-   ├─ 成功 SUCCESS ──▶ [结算找零 PAYOUT]
-   └─ 失败 FAIL ─────▶ [全额退款 REFUND]
-
-[结算找零 PAYOUT]  R = T - P
-   ├─ 找零成功 ──▶ [完成 DONE]（资金结清）
-   └─ 找零失败 ──▶ [余额沉淀 SAVE_BALANCE]：R 写入本地账户，记录异常 ──▶ [完成 DONE]
-
-[全额退款 REFUND]  应退 = C（本次新投币）
-   ├─ 退款成功 ──▶ [完成 DONE]
-   └─ 退款失败 ──▶ [余额沉淀 SAVE_BALANCE]：C 写入本地账户 ──▶ [完成 DONE]
-
-[完成 DONE] ──▶ 回 [空闲 IDLE]
+PAY_ACTION
+    │
+    ▼
+StartPayReceiver
+    │ 启动 PayKeepAliveService
+    │ 发送 SHOW_INPUT_ACTION
+    ▼
+悬浮窗：Cash Payment / Card Payment
+    │
+    ▼
+MdbBillPaymentManager.startPayment(
+    orderId, productName, priceFen, onResult, method
+)
 ```
 
-### 4.1 状态机到代码的映射
+### 4.1 支付方式决策
 
-| 状态 | 触发 | 实现 |
-| --- | --- | --- |
-| `IDLE` | 启动 / 会话结束 | `PaymentService` 初始化后等待广播 |
-| `WAIT_PAY` | `PAY_ACTION` | `StartPayReceiver` → `MdbBillPaymentManager.startPayment(orderId, price)`；读取 `LocalAccount.getBalanceFen()` 展示差额并开启收钞通道 |
-| `CHECK` | 收到 `BillAccepted` 或 `B ≥ P` | `checkFunds()` 计算 `T = C + B`；不足则继续等待投钞 |
-| `BREWING` | `T ≥ P` | 扣除本地余额 B，关闭收钞通道，回调支付成功，业务侧制作 |
-| `PAYOUT` | `MAKE_STATE_ACTION(STATE=success)` | `payout()` 计算 `R = T - P`，调用 `bill.executeChange(R)` |
-| `REFUND` | `MAKE_STATE_ACTION(STATE=fail)` 或取消 | `refundCash()` 只退本次新投币 C |
-| `SAVE_BALANCE` | 找零/退款不足 | `LocalAccount.deposit(remainder)`，记录异常日志 |
-| `DONE` → `IDLE` | 结算结束 | `finishSession()` 清空会话并复位纸币器累计金额 |
+变量：
+
+- `P`：商品价（分）
+- `B`：本地账户余额（分）
+- `C`：本次纸币实收（分）
+- `R = C + B - P`：应找零金额
+
+规则：
+
+| 场景 | 处理 |
+| --- | --- |
+| `B >= P`，现金或刷卡 | 只扣商品价 `P`，保留 `B - P`；直接进入 `BREWING`，不调用任何 MDB 支付 |
+| `B < P`，现金 | 使用 `B` 抵扣，剩余 `P - B` 走 MDB 收纸币；`R = C - (P - B)` |
+| `B < P`，刷卡 | 不使用余额，全额 `P` 走 MDB 刷卡；无现金找零 |
+| 制作成功 | 调用 `finishTransaction(success=true)`：现金按 `R` 找零；刷卡无找零，直接结束 |
+| 制作失败/取消 | 调用 `finishTransaction(success=false)` 或 `cancelPay()`：退回本次现金/刷卡金额，并恢复已扣余额 |
+| 找零/退款不足 | 进入 `SAVE_BALANCE`：现金未结清金额 `deposit()` 到本地账户；刷卡未结清金额仅记录日志 |
+
+### 4.2 状态机
+
+```
+[IDLE]
+   │ startPayment
+   ▼
+[WAIT_PAY]
+   ├─ B >= P ──────────────▶ [BREWING]（余额支付，无 MDB）
+   └─ B < P ──▶ 硬件支付 ───▶ [BREWING]
+                                 │
+                                 ├─ MAKE success ──▶ 有找零 ? [PAYOUT] : [DONE]
+                                 │                      └─ 找零不足 ──▶ [SAVE_BALANCE] ──▶ [DONE]
+                                 └─ MAKE fail / 取消 ──▶ [REFUND] ──▶ [DONE]
+                                                              └─ 退款不足 ──▶ [SAVE_BALANCE] ──▶ [DONE]
+[DONE] ──▶ [IDLE]
+```
 
 说明：
 
-- `T ≥ P` 时本地余额 B 计入本次交易并从账户扣除；若找零失败，`R` 中未退回的部分重新写入本地账户。
-- 制作失败时按规格只退本次新投币 C，不退回已扣除的 B。
-- 非支付会话期间的投币会自动存入本地账户，避免资金丢失。
-- 纸币找零通过 `MdbBillController.executeChange()` 完成，返回实际退出金额；应收减去实退即为沉淀金额。
-- 单张读取面额等于或大于商品价格时，立即通过 `StartPayReceiver` 的 `sendResult()` 回传 `PAY_STATE_ACTION(STATE=success)`；累计资金校验也会触发同一结果，但一次会话只发送一次。
+- `PAYOUT` 只在确实存在找零金额时出现
+- 金额为 `0` 时直接 `DONE`，日志为：`无需找零/退款，交易结清`
+- `REFUND` 用于现金退款或取消后恢复余额
+- `SAVE_BALANCE` 在 `settle()` 检测到“应退 > 实退”时出现：现金把未结清金额 `deposit()` 到本地账户（下次可抵扣），刷卡只记录日志不写余额
+- 状态机中没有独立的“资金校验”状态：现金/刷卡的金额回调与支付完成回调直接把 `WAIT_PAY` 推进到 `BREWING`
 
-### 4.2 广播驱动顺序
+## 5. 无投币器处理
 
+当前工程按 **无投币器设备** 运行：
+
+```kotlin
+private const val COIN_DEVICE_SUPPORTED = false
 ```
-PAY_ACTION ──▶ WAIT_PAY ──▶（投钞）CHECK ──▶ BREWING ──▶ 支付结果广播 success
-MAKE_STATE_ACTION(success) ──▶ PAYOUT ──▶ SAVE_BALANCE? ──▶ DONE ──▶ IDLE
-MAKE_STATE_ACTION(fail)    ──▶ REFUND  ──▶ SAVE_BALANCE? ──▶ DONE ──▶ IDLE
-PAY_CANCEL_ACTION ──▶ 发送停止收钞指令 ──▶（WAIT_PAY 时）REFUND ──▶ DONE ──▶ IDLE
-```
 
-## 5. 广播接口
+- 金额上报只统计 `billQty + cardQty`
+- 忽略 `coinQty`
+- 初始化日志会标记：`投币器=不启用`
+- `lib-hw-payment` 内部仍会尝试初始化硬币器，但没有公开开关；初始化失败不会阻断纸币器
+- 找零时如果纸币器无法完成，进入 `SAVE_BALANCE`：现金未找零金额转入本地账户余额，不依赖硬币器
+- 库内部仍会初始化硬币器（`HardwarePaymentConfig` 无开关），无硬件时每次 `SETUP` 约 5 秒超时，失败不阻断纸币器
 
-### 5.1 发起支付（输入）
+## 6. 广播接口
+
+### 6.1 发起支付（输入）
 
 `Action: com.coffeeji.payment.plugin.PAY_ACTION`（`StartPayReceiver.ACTION`）
 
 | Extra | 类型 | 说明 |
 | --- | --- | --- |
-| `ORDER_ID` | String | 订单号，必填 |
+| `ORDER_ID` | String | 订单号，必填；用于支付结果关联 |
 | `ORDER_MONEY` | String | 金额（元），必填，大于 0 |
-| `PRODUCT_ID` | String | 商品 ID（记录日志用） |
-| `PRODUCT_NAME` | String | 商品名称（记录日志用） |
-| `SCAN_CODE` | String | 扫码值（记录日志用） |
+| `PRODUCT_ID` | String | 可选，商品 ID（日志用） |
+| `PRODUCT_NAME` | String | 可选，商品名称，悬浮窗展示 |
+| `SCAN_CODE` | String | 可选，扫码值，悬浮窗展示 |
 
-### 5.2 支付结果（输出）
+### 6.2 支付结果（输出）
 
 `Action: com.coffeeji.payment.plugin.PAY_STATE_ACTION`（`StartPayReceiver.RESULT_ACTION`）
 
@@ -137,41 +159,66 @@ PAY_CANCEL_ACTION ──▶ 发送停止收钞指令 ──▶（WAIT_PAY 时）
 | `STATE` | `success` / `fail` |
 | `MESSAGE` | 结果描述 |
 | `MONEY` | 原 `ORDER_MONEY` 值 |
+| `ORDER_ID` | 订单号（悬浮窗流程携带；`StartPayReceiver` 直接失败分支不带） |
+| `ACCOUNT` | 预留字段（悬浮窗流程携带，当前为空串） |
+| `PASSWORD` | 预留字段（悬浮窗流程携带，当前为空串） |
 
-### 5.3 取消支付（输入）
+### 6.3 取消支付（输入）
 
 `Action: com.coffeeji.payment.plugin.PAY_CANCEL_ACTION`，携带 `ORDER_ID`、`ORDER_MONEY`。
 
-### 5.4 制作反馈（输入）
+### 6.4 制作反馈（输入）
 
 `Action: com.coffeeji.payment.plugin.MAKE_STATE_ACTION`，携带 `ORDER_ID`、`ORDER_MONEY`、`STATE`（`success` / `fail`）。
 
-### 5.5 金额回传（输出）
+### 6.5 金额回传（输出）
 
-`Action: com.coffeeji.payment.plugin.BILL_AMOUNT_ACTION`（`PaymentBroadcast.AMOUNT_ACTION`）。
+`Action: com.coffeeji.payment.plugin.PAY_AMOUNT_ACTION`（`PaymentBroadcast.AMOUNT_ACTION`）。
 
-仅回传纸币金额，不传递面额表、类型、订单或状态参数。触发时机：每次收到纸币上报。
+仅在现金支付、且硬件金额上报相比上次有增量时回传该增量；刷卡或纯余额支付不回传。
 
 | Extra | 类型 | 说明 |
 | --- | --- | --- |
-| `BILL_AMOUNT` | String | 单张纸币金额，单位元，保留两位小数，如 `1.00` |
+| `PAY_AMOUNT` | String | 本次新增纸币金额，单位元，保留两位小数，如 `1.00` |
 
-## 6. 调试界面
+## 7. 本地账户
 
-`MainActivity` 正文上方显示 `Price/Balance/Cash` 金额（单位元）与提示语（如「余额 B，尚需投币 P-B」），并提供：
+`domain/LocalAccount.kt` 使用 SharedPreferences 持久化余额，内部单位为分。
 
-- **Initiate payments / Initiate payments-Scanner**：发送 `PAY_ACTION` 测试广播（默认金额 0.01 元）。
-- **Cancel payment**：发送取消广播。
-- **Feedback payment-success / -Fail**：发送制作反馈广播。
+- `deposit()` 用于两处：交易取消/制作失败时恢复本次实际扣除的余额；现金找零/退款未结清时沉淀剩余金额
+- 刷卡场景的未结清金额不写入本地账户，只有日志记录
+- 下次现金支付可抵扣商品金额
+- 余额大于等于商品价时，现金/刷卡都直接余额支付，不进入 MDB 流程
 
-库日志通过 `MdbBillPaymentManager.setLogListener` 接入界面日志列表；`BaseBroadReceiver` 的日志通过 `MainActivity.LOG_ACTION` 广播回传。
+## 8. 调试界面
 
-## 7. 构建
+`MainActivity` 提供：
+
+- 串口路径显示与切换
+- HTTP 通知地址设置
+- 悬浮窗权限申请
+- 常驻前台服务开关
+- 测试按钮：
+  - `Initiate payments`
+  - `Cancel payment`
+  - `Feedback payment-success`
+  - `Feedback payment-Fail`
+
+支付方式悬浮窗包含：
+
+- 订单金额
+- 商品名称
+- 扫码值
+- `Cash Payment`
+- `Card Payment`
+- `Cancel`
+
+## 9. 构建
 
 需要 JDK 17（AGP 8.6）：
 
 ```powershell
-$env:JAVA_HOME = "C:\Users\13261\.jdks\corretto-17.0.16"
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 .\gradlew.bat :app:assemblePluginDebug
 ```
 

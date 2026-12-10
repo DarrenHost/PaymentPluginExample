@@ -38,7 +38,5 @@ class FeedbackPayReceiver : BaseBroadReceiver() {
 
         val success = stateValue == "success"
         MdbBillPaymentManager.finishPayment(success)
-        Logger.i(TAG, "MDB 纸币器制作反馈: success=$success")
-        log("MDB 纸币器制作反馈: success=$success")
     }
 }
