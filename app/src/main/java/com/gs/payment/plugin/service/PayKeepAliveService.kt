@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.CountDownTimer
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
@@ -47,6 +48,8 @@ class PayKeepAliveService : Service() {
 
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
+    private var countdownTimer: CountDownTimer? = null
+    private var countdownText: TextView? = null
 
     private val showReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -110,7 +113,9 @@ class PayKeepAliveService : Service() {
         overlayView = root
         try {
             windowManager?.addView(root, params)
+            startCountdown(orderId, orderMoney)
         } catch (t: Throwable) {
+            stopCountdown()
             sendResult(false, "add overlay failed: ${t.message}", orderMoney, "", "", orderId)
         }
     }
@@ -128,7 +133,8 @@ class PayKeepAliveService : Service() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(GeekPalette.SCRIM)
+            // 卡片以外的区域保持透明，不遮挡屏幕内容
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
 
         val card = LinearLayout(this).apply {
@@ -150,12 +156,32 @@ class PayKeepAliveService : Service() {
             }
         }
 
+        val countdownView = TextView(this).apply {
+            text = "${COUNTDOWN_SECONDS}s"
+            textSize = 14f
+            setTextColor(GeekPalette.NEON)
+            setPadding(dp(8), 0, 0, 0)
+            gravity = Gravity.END
+        }
+        countdownText = countdownView
         card.addView(
-            TextView(this).apply {
-                text = "Select Payment Method"
-                textSize = 22f
-                setTextColor(GeekPalette.TEXT_PRIMARY)
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, 0, 0, dp(4))
+                addView(
+                    TextView(this@PayKeepAliveService).apply {
+                        text = "Select Payment Method"
+                        textSize = 22f
+                        setTextColor(GeekPalette.TEXT_PRIMARY)
+                        layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f
+                        )
+                    }
+                )
+                addView(countdownView)
             }
         )
         card.addView(
@@ -307,7 +333,33 @@ class PayKeepAliveService : Service() {
         0L
     }
 
+    /** 右上角倒计时：超时未选择支付方式则自动取消支付。 */
+    private fun startCountdown(orderId: String, orderMoney: String) {
+        stopCountdown()
+        val timerText = countdownText ?: return
+        timerText.text = "${COUNTDOWN_SECONDS}s"
+        countdownTimer = object : CountDownTimer(COUNTDOWN_MS, 1_000L) {
+            override fun onTick(millisUntilFinished: Long) {
+                timerText.text = "${(millisUntilFinished + 999L) / 1_000L}s"
+            }
+
+            override fun onFinish() {
+                timerText.text = "0s"
+                Log.i(TAG, "Countdown finished, cancel payment. order=$orderId")
+                MdbBillPaymentManager.cancelPayment()
+                sendResult(false, "payment timeout", orderMoney, "", "", orderId)
+                removeOverlay()
+            }
+        }.start()
+    }
+
+    private fun stopCountdown() {
+        countdownTimer?.cancel()
+        countdownTimer = null
+    }
+
     private fun removeOverlay() {
+        stopCountdown()
         overlayView?.let {
             try {
                 windowManager?.removeView(it)
@@ -369,5 +421,7 @@ class PayKeepAliveService : Service() {
         const val METHOD_CASH = "CASH"
         const val METHOD_CARD = "CARD"
         private const val NOTIFICATION_ID = 1003
+        private const val COUNTDOWN_SECONDS = 60
+        private const val COUNTDOWN_MS = COUNTDOWN_SECONDS * 1_000L
     }
 }
