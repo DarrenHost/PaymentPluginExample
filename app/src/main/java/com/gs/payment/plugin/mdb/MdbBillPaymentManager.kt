@@ -123,8 +123,9 @@ object MdbBillPaymentManager {
         val path = SerialPortConfig.getDevicePath(PaymentApplication.appContext)
         val config = HardwarePaymentConfig(
             TransportMode.EMBEDDED,
-            ConnectConfig(path, 9600, DelimiterStickPacketHandle()),
-            PayVersion.MDB
+            ConnectConfig(path, 9600, DelimiterStickPacketHandle(), 500L, 20L),
+            PayVersion.MDB,
+            changeEnabled = false
         )
         val payment = HardwarePayment.create(config)
         hardware = payment

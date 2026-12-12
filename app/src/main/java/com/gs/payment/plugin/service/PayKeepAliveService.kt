@@ -270,8 +270,8 @@ class PayKeepAliveService : Service() {
             card.addView(row)
         }
 
-        addPaymentOption("Cash Payment", METHOD_CASH, R.mipmap.ic_pay_cash)
-        addPaymentOption("Card Payment", METHOD_CARD, R.mipmap.ic_pay_card)
+        addPaymentOption("Оплата наличными", METHOD_CASH, R.mipmap.ic_pay_cash)
+        addPaymentOption("Оплата картой", METHOD_CARD, R.mipmap.ic_pay_card)
 
         card.addView(
             Button(this).apply {
