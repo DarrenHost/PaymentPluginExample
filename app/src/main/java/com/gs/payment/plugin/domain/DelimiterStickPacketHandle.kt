@@ -10,30 +10,12 @@ import java.nio.charset.StandardCharsets
 /** 高频轮询帧 "30 09\r\n" 的原始 hex，日志打印时过滤。 */
 private const val POLL_FRAME_HEX = "33 30 20 30 39 0D 0A"
 
-/** 刷卡器设备码。 */
-private const val CASHLESS_PREFIX = 0x10
-
-/** 刷卡器应答帧的最小长度（缺校验字节时为 9 字节，补齐后 10 字节）。 */
-private const val CASHLESS_MIN_FRAME_SIZE = 9
-
 /**
- * MDB 协议专用粘包处理器：
- * 1. 以 `\r\n`（0x0D 0x0A）作为帧结束标记进行拆包
- * 2. 将 ASCII 格式的十六进制字符串转换为真实 MDB 字节数据
- *    例如：原始数据 "30 32 20 31 39..."（即 "02 19..." 的 ASCII）→ 转换为 0x02 0x19...
- * 3. 按 [MdbFrameType] 分类后差异化校验：
- *    - ACK (0x00) / NAK (0xFF)：单字节响应，无需校验和
- *    - 主动上报帧（设备码 10/08/30 + 数据，CHK 不通过）：跳过校验，原样返回
- *    - 请求应答帧（数据 + 校验码）：末字节校验和验证
- * 4. 部分板卡的刷卡器应答不带末字节校验码（只有数据），此时按整帧累加和补齐校验，
- *    否则会被判为「主动上报帧」而被协议层丢弃。
- * 5. 返回完整的 MDB 真实数据
+ * MDB 协议粘包处理器：按 `\r\n` 拆包，ASCII 十六进制文本转换为 MDB 字节，
+ * 原始二进制帧原样透传，再按 [MdbFrameType] 做差异化校验。
  *
- * 数据流：原始byte流 → 按 0D0A 拆包 → ASCII字符串 → 转HEX → 校验补齐 → 帧类型分类 → 差异化校验 → MDB协议数据
- *
- * @param delimiter 分隔符字节数组，默认为 `\r\n`（0x0D 0x0A）
- * @param maxBufferSize 缓冲区最大大小，超过时会清空并打印丢弃日志
- * @param logger 日志接口，用于记录丢弃的字节和校验错误，默认为 [HwLog.create]
+ * @param delimiter 帧分隔符，默认 `\r\n`
+ * @param maxBufferSize 缓冲区上限，超出时清空并打印丢弃日志
  */
 class DelimiterStickPacketHandle(
     private val delimiter: ByteArray = byteArrayOf(0x0D, 0x0A),
@@ -74,40 +56,47 @@ class DelimiterStickPacketHandle(
     /**
      * 解析缓冲区中的数据：
      * 1. 查找分隔符确定一行
-     * 2. 提取 ASCII 字符串并转为十六进制字节
-     * 3. 刷卡器应答缺校验字节时补齐
-     * 4. 校验和验证后返回完整的 MDB 真实数据
+     * 2. ASCII 十六进制文本转为字节，其余按原始二进制帧处理
+     * 3. 校验和验证后返回完整的 MDB 真实数据
      */
     private fun parseBuffer(): ByteArray? {
         while (true) {
             val rawFrame = takeLine() ?: return null
 
+            // 板卡对不同帧使用两种形态：短帧为 ASCII 十六进制文本，长响应为原始二进制
+            val isAsciiHexText = looksLikeAsciiHexText(rawFrame)
+            val mdbData = if (isAsciiHexText) {
+                decodeMdbData(rawFrame) ?: continue
+            } else {
+                rawFrame
+            }
+
             // "30 09" 为高频轮询帧，仅跳过打印，仍需交给协议层处理
             val printable = rawFrame.toPrintable()
             if (printable != "30 09") {
-                Logger.i("StickPacket", "ASCII: $printable")
+                Logger.i(
+                    "StickPacket",
+                    if (isAsciiHexText) {
+                        "帧(${mdbData.size}B ASCII): $printable"
+                    } else {
+                        "帧(${mdbData.size}B 二进制): ${mdbData.toHexString()}"
+                    }
+                )
             }
 
-            val mdbData = decodeMdbData(rawFrame) ?: continue
-            return processDecoded(completeChecksumIfMissing(mdbData))
+            return processDecoded(mdbData)
         }
     }
 
-    /**
-     * 刷卡器应答帧若缺少末字节校验码，按整帧累加和补齐。
-     *
-     * 例：`10 01 03 11 56 01 02 FA 0D` → 追加 `85`，与设备原始 10 字节帧一致。
-     * 只处理 0x10 开头、长度不小于 9 且校验不通过的帧；正常帧和短帧（如 `10 00`）不受影响。
-     */
-    private fun completeChecksumIfMissing(data: ByteArray): ByteArray {
-        if (data.size < CASHLESS_MIN_FRAME_SIZE) return data
-        if ((data[0].toInt() and 0xFF) != CASHLESS_PREFIX) return data
-        if (MdbFrameType.passesReplyChecksum(data)) return data
-
-        val checksum = MdbFrameType.calculateChecksum(data)
-        val completed = data + checksum.toByte()
-        Logger.i("StickPacket", "补齐校验字节: ${data.toHexString()} + ${"%02X".format(checksum)}")
-        return completed
+    /** 判断一行是否为 ASCII 十六进制文本（如 `"30 32 20 31 39"`），否则视为原始二进制帧。 */
+    private fun looksLikeAsciiHexText(raw: ByteArray): Boolean {
+        if (raw.isEmpty()) return false
+        for (b in raw) {
+            val v = b.toInt() and 0xFF
+            val isHexChar = (v in 0x30..0x39) || (v in 0x41..0x46) || (v in 0x61..0x66)
+            if (!isHexChar && v != 0x20) return false
+        }
+        return true
     }
 
     /** 从缓冲区头部取出一行（不含分隔符），没有完整行时返回 null。 */
