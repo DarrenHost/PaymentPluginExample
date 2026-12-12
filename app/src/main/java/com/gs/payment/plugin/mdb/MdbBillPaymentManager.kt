@@ -2,6 +2,7 @@ package com.gs.payment.plugin.mdb
 
 import com.gs.lib.hw.common.callback.Callback
 import com.gs.lib.hw.common.communication.OnConnectListener
+import com.gs.lib.hw.common.communication.embedded.DelimiterStickPacketHandle
 import com.gs.lib.hw.common.config.ConnectConfig
 import com.gs.lib.hw.common.config.TransportMode
 import com.gs.lib.hw.common.log.HwLog
@@ -17,7 +18,6 @@ import com.gs.lib.hw.payment.protocol.PayVersion
 import com.gs.lib.hw.payment.response.PayAmountResponse
 import com.gs.lib.hw.payment.response.PayResponse
 import com.gs.payment.plugin.PaymentApplication
-import com.gs.payment.plugin.domain.DelimiterStickPacketHandle
 import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.receiver.BillOrderInfo
 import com.gs.payment.plugin.receiver.PaymentBroadcast
