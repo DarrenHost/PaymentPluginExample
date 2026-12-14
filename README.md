@@ -4,8 +4,8 @@ Android 支付插件示例。当前设备为 **MDB 纸币器 + 刷卡器，无�
 
 支付方式通过常驻悬浮窗选择：
 
-- `Cash Payment`：余额 + 纸币
-- `Card Payment`：余额足够时直接余额支付；余额不足时全额走 MDB 刷卡
+- `Cash Payment`：纸币收钞，可用本地余额抵扣（默认开启）
+- `Card Payment`：MDB 刷卡，可用本地余额抵扣（默认关闭）
 
 ## 1. 依赖
 
@@ -30,8 +30,9 @@ Android 支付插件示例。当前设备为 **MDB 纸币器 + 刷卡器，无�
 | `receiver/FeedbackPayReceiver.kt` | 接收 `MAKE_STATE_ACTION`，处理制作结果 |
 | `receiver/PaymentBroadcast.kt` | 金额回传广播契约，向外部 APP 回传纸币金额 |
 | `mdb/MdbBillPaymentManager.kt` | 基于 `HardwarePayment` 的支付会话管理：现金/刷卡、余额、找零与退款 |
-| `domain/DelimiterStickPacketHandle.kt` | MDB 的 `\r\n` 拆包与 ASCII 十六进制帧解析 |
+| `domain/DelimiterStickPacketHandle.kt` | MDB 的 `\r\n` 拆包，自动识别 ASCII 十六进制文本与原始二进制帧 |
 | `domain/LocalAccount.kt` | 本地账户余额（分）读写：余额抵扣、交易失败后恢复、现金找零未结清沉淀 |
+| `utils/PaymentSettings.kt` | 现金/刷卡余额抵扣开关、用户退出释放串口标志 |
 | `receiver/BootReceiver.kt`、`work/*` | 开机自启与周期性服务监控 |
 
 ## 3. 启动与初始化流程
@@ -48,15 +49,27 @@ MdbBillPaymentManager.prepare()
         ├─ HardwarePayment.create(
         │      HardwarePaymentConfig(
         │          TransportMode.EMBEDDED,
-        │          ConnectConfig(path, 9600, DelimiterStickPacketHandle()),
-        │          PayVersion.MDB
+        │          ConnectConfig(path, 9600, DelimiterStickPacketHandle(), 500L, 20L),
+        │          PayVersion.MDB,
+        │          changeEnabled = false
         │      )
         │  )
         ├─ connect() 建立串口连接
         └─ initializePaymentDevices()
 ```
 
+`changeEnabled = false` 关闭找零功能位，库会跳过 `FEATURE ENABLE(0x37 01)`，避免不支持该功能位的纸币器返回 NAK 导致初始化失败。
+
+拆包器按 `\r\n` 分帧后自动识别两种传输形态：
+
+- ASCII 十六进制文本（如 `31 30 20 30 30 0D 0A` → `10 00`）解码为 MDB 字节；
+- 原始二进制帧（如 `10 09 56 44 4B ... 60 E3`）原样透传。
+
+`30 09` 轮询帧只交给协议层处理，不打印日志。
+
 `PaymentService` 为前台服务，`START_STICKY`；`onDestroy()` 会断开 `HardwarePayment` 会话，同时通过 `RestartWatchWorker` 延时 10 秒尝试拉起服务。开机由 `BootReceiver` 延时 10 秒启动服务，`MonitoringWorker` 每 15 分钟检查服务是否存活。
+
+用户主动退出应用时（`MainActivity.onDestroy` 且 `isFinishing`）会释放串口：置 `PaymentSettings.setServiceDisabledByUser(true)`，停止 `PaymentService` 与悬浮窗服务，串口随之断开；`RestartWatchWorker`、`MonitoringWorker` 检测到该标志会跳过自动拉起。收到 `PAY_ACTION` 时 `StartPayReceiver` 先 `PaymentService.start()` 清除标志并重新连接串口。
 
 ## 4. 支付流程
 
@@ -84,14 +97,17 @@ MdbBillPaymentManager.startPayment(
 - `B`：本地账户余额（分）
 - `C`：本次纸币实收（分）
 - `R = C + B - P`：应找零金额
+- `cashOffset` / `cardOffset`：调试界面中现金、刷卡的“本地余额抵扣”开关（默认分别为开、关）
 
 规则：
 
 | 场景 | 处理 |
 | --- | --- |
-| `B >= P`，现金或刷卡 | 只扣商品价 `P`，保留 `B - P`；直接进入 `BREWING`，不调用任何 MDB 支付 |
-| `B < P`，现金 | 使用 `B` 抵扣，剩余 `P - B` 走 MDB 收纸币；`R = C - (P - B)` |
-| `B < P`，刷卡 | 不使用余额，全额 `P` 走 MDB 刷卡；无现金找零 |
+| `B >= P`，且该方式抵扣开启 | 只扣商品价 `P`，保留 `B - P`；直接进入 `BREWING`，不调用任何 MDB 支付 |
+| `B < P`，现金且 `cashOffset` 开 | 使用 `B` 抵扣，剩余 `P - B` 走 MDB 收纸币；`R = C - (P - B)` |
+| `B < P`，现金且 `cashOffset` 关 | `B` 不参与，全额 `P` 走纸币 |
+| `B < P`，刷卡且 `cardOffset` 开 | 使用 `B` 抵扣，剩余 `P - B` 走 MDB 刷卡；无现金找零 |
+| `B < P`，刷卡且 `cardOffset` 关 | 不使用余额，全额 `P` 走 MDB 刷卡；无现金找零 |
 | 制作成功 | 调用 `finishTransaction(success=true)`：现金按 `R` 找零；刷卡无找零，直接结束 |
 | 制作失败/取消 | 调用 `finishTransaction(success=false)` 或 `cancelPay()`：退回本次现金/刷卡金额，并恢复已扣余额 |
 | 找零/退款不足 | 进入 `SAVE_BALANCE`：现金未结清金额 `deposit()` 到本地账户；刷卡未结清金额仅记录日志 |
@@ -134,7 +150,8 @@ private const val COIN_DEVICE_SUPPORTED = false
 - 初始化日志会标记：`投币器=不启用`
 - `lib-hw-payment` 内部仍会尝试初始化硬币器，但没有公开开关；初始化失败不会阻断纸币器
 - 找零时如果纸币器无法完成，进入 `SAVE_BALANCE`：现金未找零金额转入本地账户余额，不依赖硬币器
-- 库内部仍会初始化硬币器（`HardwarePaymentConfig` 无开关），无硬件时每次 `SETUP` 约 5 秒超时，失败不阻断纸币器
+- 库内部仍会初始化硬币器（`HardwarePaymentConfig` 无硬币器开关），无硬件时每次 `SETUP` 约 5 秒超时，失败不阻断纸币器
+- `changeEnabled = false` 关闭找零功能位：库不再下发 `FEATURE ENABLE(0x37 01)`，收钞不受影响，找零统一走 `SAVE_BALANCE` 沉淀
 
 ## 6. 广播接口
 
@@ -187,8 +204,8 @@ private const val COIN_DEVICE_SUPPORTED = false
 
 - `deposit()` 用于两处：交易取消/制作失败时恢复本次实际扣除的余额；现金找零/退款未结清时沉淀剩余金额
 - 刷卡场景的未结清金额不写入本地账户，只有日志记录
-- 下次现金支付可抵扣商品金额
-- 余额大于等于商品价时，现金/刷卡都直接余额支付，不进入 MDB 流程
+- 是否允许用余额抵扣由 `PaymentSettings` 控制：`isCashBalanceOffsetEnabled()`（默认 `true`）、`isCardBalanceOffsetEnabled()`（默认 `false`）
+- 抵扣开启且 `B >= P` 时，现金/刷卡都直接余额支付，不进入 MDB 流程
 
 ## 8. 调试界面
 
@@ -196,6 +213,7 @@ private const val COIN_DEVICE_SUPPORTED = false
 
 - 串口路径显示与切换
 - HTTP 通知地址设置
+- 开关：`Cash: deduct local balance`（默认开）、`Card: deduct local balance`（默认关）
 - 悬浮窗权限申请
 - 常驻前台服务开关
 - 测试按钮：
@@ -212,6 +230,8 @@ private const val COIN_DEVICE_SUPPORTED = false
 - `Cash Payment`
 - `Card Payment`
 - `Cancel`
+- 右上角 60 秒倒计时：超时自动取消支付、回传 `STATE=fail`（`MESSAGE=payment timeout`）并移除悬浮窗；选择支付方式或点 `Cancel` 时倒计时停止
+- 卡片以外的全屏区域背景透明，不遮挡下层界面
 
 ## 9. 构建
 
