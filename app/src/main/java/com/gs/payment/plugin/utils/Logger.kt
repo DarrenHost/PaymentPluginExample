@@ -51,5 +51,17 @@ object Logger {
     fun v(tag: String, message: String) {
         XLog.v(message)
     }
+
+    /**
+     * 适配 com.gs.lib.hw.common.log.Logger，让硬件库日志统一走 XLog
+     */
+    fun hw(tag: String): com.gs.lib.hw.common.log.Logger = object : com.gs.lib.hw.common.log.Logger {
+        override fun debug(message: String, throwable: Throwable?) = i(tag, message)
+        override fun info(message: String, throwable: Throwable?) = i(tag, message)
+        override fun warn(message: String, throwable: Throwable?) = w(tag, message)
+        override fun error(message: String, throwable: Throwable?) {
+            if (throwable != null) e(tag, message, throwable) else e(tag, message)
+        }
+    }
 }
 

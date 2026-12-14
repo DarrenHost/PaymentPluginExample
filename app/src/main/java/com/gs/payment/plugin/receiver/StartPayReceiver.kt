@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.gs.payment.plugin.service.PayContract
 import com.gs.payment.plugin.service.PayKeepAliveService
+import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.utils.Logger
 
 class StartPayReceiver : BaseBroadReceiver() {
@@ -49,6 +50,8 @@ class StartPayReceiver : BaseBroadReceiver() {
 
         // 在后台收到支付广播后，启动常驻服务并用 TYPE_APPLICATION_OVERLAY 展示支付方式选择
         try {
+            // 用户退出应用后串口已关闭，这里重新拉起支付服务以恢复串口连接
+            PaymentService.start(context)
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, PayKeepAliveService::class.java)

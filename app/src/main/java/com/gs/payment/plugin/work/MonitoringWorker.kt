@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.utils.Logger
+import com.gs.payment.plugin.utils.PaymentSettings
 
 /**
  * 监控服务运行状态的Worker
@@ -34,6 +35,10 @@ class MonitoringWorker(
      */
     private fun checkService() {
         try {
+            if (PaymentSettings.isServiceDisabledByUser()) {
+                Logger.i("MonitoringWorker", "用户已退出应用，跳过自动启动")
+                return
+            }
             if (isServiceRunning()) {
                 Logger.i("MonitoringWorker", "PaymentService正在运行")
             } else {

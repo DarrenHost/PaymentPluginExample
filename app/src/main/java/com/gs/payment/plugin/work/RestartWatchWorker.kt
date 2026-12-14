@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.utils.Logger
+import com.gs.payment.plugin.utils.PaymentSettings
 
 /**
  * 重启服务的Worker
@@ -20,6 +21,10 @@ class RestartWatchWorker(
 
     override suspend fun doWork(): Result {
         return try {
+            if (PaymentSettings.isServiceDisabledByUser()) {
+                Logger.i("RestartWatchWorker", "用户已退出应用，跳过自动重启")
+                return Result.success()
+            }
             Logger.i("RestartWatchWorker", "应用关闭后启动服务")
 
             if (isServiceRunning()) {

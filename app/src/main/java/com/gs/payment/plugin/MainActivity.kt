@@ -49,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -79,6 +80,7 @@ import androidx.core.content.ContextCompat
 import com.gs.payment.plugin.receiver.PaymentHttpNotifier
 import com.gs.payment.plugin.service.PayKeepAliveService
 import com.gs.payment.plugin.utils.HttpAmountConfig
+import com.gs.payment.plugin.utils.PaymentSettings
 import com.gs.payment.plugin.utils.SerialPortConfig
 import com.gs.payment.plugin.utils.toYuanText
 import com.ok.serialport.jni.SerialPortFinder
@@ -169,6 +171,12 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         MdbBillPaymentManager.setLogListener(null)
         unregisterReceiver(receiver)
+        // 用户主动退出应用：停止服务并关闭串口，避免硬件被长期占用
+        if (isFinishing) {
+            PaymentSettings.setServiceDisabledByUser(true)
+            stopService(Intent(this, PayKeepAliveService::class.java))
+            PaymentService.stop(this)
+        }
     }
 
     fun addLogMessage(message: String) {
@@ -330,6 +338,14 @@ class MainActivity : ComponentActivity() {
         val httpUrlInput = remember { mutableStateOf(currentHttpUrl.value) }
         val httpUrlError = remember { mutableStateOf("") }
 
+        // 现金/刷卡是否允许用本地余额抵扣
+        val cashBalanceOffset = remember {
+            mutableStateOf(PaymentSettings.isCashBalanceOffsetEnabled())
+        }
+        val cardBalanceOffset = remember {
+            mutableStateOf(PaymentSettings.isCardBalanceOffsetEnabled())
+        }
+
         // Landscape: four buttons in one row; portrait: two rows and two columns, centered text with automatic wrapping
         val isLandscape = LocalConfiguration.current.orientation ==
                 Configuration.ORIENTATION_LANDSCAPE
@@ -487,6 +503,50 @@ class MainActivity : ComponentActivity() {
                             contentDescription = "Edit HTTP URL"
                         )
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Cash: deduct local balance",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Switch(
+                        checked = cashBalanceOffset.value,
+                        onCheckedChange = {
+                            cashBalanceOffset.value = it
+                            PaymentSettings.setCashBalanceOffsetEnabled(it)
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Card: deduct local balance",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Switch(
+                        checked = cardBalanceOffset.value,
+                        onCheckedChange = {
+                            cardBalanceOffset.value = it
+                            PaymentSettings.setCardBalanceOffsetEnabled(it)
+                        }
+                    )
                 }
 
                 if (logList.isEmpty()) {

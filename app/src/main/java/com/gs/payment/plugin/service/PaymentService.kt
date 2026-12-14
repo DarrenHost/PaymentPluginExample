@@ -14,6 +14,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.gs.payment.plugin.R
 import com.gs.payment.plugin.mdb.MdbBillPaymentManager
+import com.gs.payment.plugin.utils.PaymentSettings
 import com.gs.payment.plugin.work.RestartWatchWorker
 import java.util.concurrent.TimeUnit
 
@@ -29,6 +30,8 @@ class PaymentService : Service() {
         private const val NOTIFICATION_ID = 1001
 
         fun start(context: Context) {
+            // 重新启动服务时解除“用户退出”状态，允许再次占用串口
+            PaymentSettings.setServiceDisabledByUser(false)
             val intent = Intent(context, PaymentService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -86,8 +89,12 @@ class PaymentService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        // 断开 HardwarePayment 并复位会话
+        // 断开 HardwarePayment 并复位会话（释放串口）
         MdbBillPaymentManager.close()
+        if (PaymentSettings.isServiceDisabledByUser()) {
+            // 用户主动退出应用：不安排重启，串口保持关闭
+            return
+        }
         // 启动重启任务
         restartWork(this)
     }

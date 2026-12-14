@@ -2,6 +2,7 @@ package com.gs.payment.plugin.mdb
 
 import com.gs.lib.hw.common.callback.Callback
 import com.gs.lib.hw.common.communication.OnConnectListener
+import com.gs.lib.hw.common.communication.embedded.DelimiterStickPacketHandle
 import com.gs.lib.hw.common.config.ConnectConfig
 import com.gs.lib.hw.common.config.TransportMode
 import com.gs.lib.hw.common.log.HwLog
@@ -17,12 +18,12 @@ import com.gs.lib.hw.payment.protocol.PayVersion
 import com.gs.lib.hw.payment.response.PayAmountResponse
 import com.gs.lib.hw.payment.response.PayResponse
 import com.gs.payment.plugin.PaymentApplication
-import com.gs.payment.plugin.domain.DelimiterStickPacketHandle
 import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.receiver.BillOrderInfo
 import com.gs.payment.plugin.receiver.PaymentBroadcast
 import com.gs.payment.plugin.receiver.PaymentHttpNotifier
 import com.gs.payment.plugin.utils.Logger
+import com.gs.payment.plugin.utils.PaymentSettings
 import com.gs.payment.plugin.utils.SerialPortConfig
 import com.gs.payment.plugin.utils.toYuanText
 import kotlinx.coroutines.CoroutineScope
@@ -73,14 +74,7 @@ object MdbBillPaymentManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
 
-    private val hwLogger = object : com.gs.lib.hw.common.log.Logger {
-        override fun debug(message: String, throwable: Throwable?) = Logger.i(TAG, message)
-        override fun info(message: String, throwable: Throwable?) = Logger.i(TAG, message)
-        override fun warn(message: String, throwable: Throwable?) = Logger.w(TAG, message)
-        override fun error(message: String, throwable: Throwable?) {
-            if (throwable != null) Logger.e(TAG, message, throwable) else Logger.e(TAG, message)
-        }
-    }
+    private val hwLogger = Logger.hw(TAG)
 
     private var hardware: HardwarePayment? = null
     private var observing = false
@@ -186,13 +180,13 @@ object MdbBillPaymentManager {
                 balanceChargedFen = 0L
                 hardwarePaymentStarted = false
                 settlementDone = false
-                val availableBalance = LocalAccount.getBalanceFen()
-                // 余额足够时现金/刷卡都直接余额支付；余额不足时刷卡不使用余额。
-                startBalanceFen = when {
-                    availableBalance >= price -> availableBalance
-                    method == PayType.CASH -> availableBalance
-                    else -> 0L
+                // 本地余额抵扣：现金与刷卡各自独立开关，关闭时该支付方式不使用余额
+                val balanceOffsetEnabled = if (method == PayType.CASH) {
+                    PaymentSettings.isCashBalanceOffsetEnabled()
+                } else {
+                    PaymentSettings.isCardBalanceOffsetEnabled()
                 }
+                startBalanceFen = if (balanceOffsetEnabled) LocalAccount.getBalanceFen() else 0L
                 totalFen = startBalanceFen
 
                 hintText = "Balance ${startBalanceFen.toYuanText()} yuan, remaining " +
