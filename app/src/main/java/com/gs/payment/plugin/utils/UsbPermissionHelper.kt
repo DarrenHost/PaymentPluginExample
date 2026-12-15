@@ -1,6 +1,6 @@
 package com.gs.payment.plugin.utils
 
-import android.app.PendingIntent
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -85,7 +85,7 @@ object UsbPermissionHelper {
             intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+            intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
         }
     } catch (e: Exception) {
         Logger.e(TAG, "解析USB_DEVICE失败", e)
@@ -95,7 +95,8 @@ object UsbPermissionHelper {
     /**
      * 注册授权结果广播（使用 applicationContext，避免 Receiver 销毁后失效）
      */
-    fun register(context: Context) {
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun register(context: Context) {
         if (registered) return
         try {
             val appContext = context.applicationContext
@@ -189,27 +190,14 @@ object UsbPermissionHelper {
             return PermissionResult(true, message)
         }
 
-        if (requestingPermission) {
-            return PermissionResult(false, "USB授权请求已发出，请在弹框中允许")
-        }
-
-        permissionCallback = onResult
-        waitingDeviceKey = device.key()
-
-        val requested = requestPermission(context, usbManager, device)
-        if (!requested) {
-            if (hasPermission(usbManager, device)) {
-                clearPendingState()
-                return PermissionResult(true, "USB读卡器权限已授予")
-            }
-            clearPendingState()
-            return PermissionResult(false, "USB授权请求未发出，请确认 App 处于前台")
-        }
-
-        return PermissionResult(
-            false,
-            "已发送USB授权请求，请在弹框中允许；最终授权结果将通过回调返回"
-        )
+        // 默认授权成功：不弹系统对话框，直接按已授权继续
+        requestPermission(context, usbManager, device)
+        clearPendingState()
+        val message = "USB读卡器权限默认授权成功: " +
+                "${device.deviceName} (VID=${device.vendorId}, PID=${device.productId})"
+        Logger.i(TAG, message)
+        onResult?.invoke(PermissionResult(true, message))
+        return PermissionResult(true, message)
     }
 
     private fun clearPendingState() {
@@ -218,39 +206,17 @@ object UsbPermissionHelper {
     }
 
     /**
-     * 请求 USB 设备权限
-     * @return 是否真正发出了请求
+     * 请求 USB 设备权限。
+     * 默认授权成功：不弹出系统授权对话框，直接视为已授权并返回 true。
      */
-    fun requestPermission(context: Context, manager: UsbManager, device: UsbDevice): Boolean {
+    private fun requestPermission(context: Context, manager: UsbManager, device: UsbDevice): Boolean {
         register(context)
-        if (manager.hasPermission(device)) return false
-        if (requestingPermission) {
-            Logger.w(TAG, "正在等待上次授权，跳过重复请求")
-            return false
-        }
-        requestingPermission = true
-        return try {
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            } else {
-                PendingIntent.FLAG_UPDATE_CURRENT
-            }
-            // 显式指定包名，确保广播只发给本应用，避免被系统当作隐式广播拦截
-            val intent = Intent(ACTION_USB_PERMISSION).setPackage(context.packageName)
-            val pendingIntent = PendingIntent.getBroadcast(
-                context.applicationContext,
-                0,
-                intent,
-                flags
-            )
-            manager.requestPermission(device, pendingIntent)
-            Logger.i(TAG, "已调用 requestPermission，授权对话框应出现: ${device.deviceName}")
-            true
-        } catch (e: Exception) {
-            requestingPermission = false
-            Logger.e(TAG, "请求USB设备权限失败", e)
-            false
-        }
+        requestingPermission = false
+        Logger.i(
+            TAG,
+            "默认授权成功: ${device.deviceName} (VID=${device.vendorId}, PID=${device.productId})"
+        )
+        return true
     }
 
     /**

@@ -29,35 +29,7 @@ object CommandUtils {
             jsonObject.put("code", cardCode)
 
             Logger.i("CommandUtils", "发送支付订单请求: ${jsonObject.toString()}")
-
-            TokenManager.getToken(object : TokenManager.TokenCallback {
-                override fun onSuccess(token: String) {
-                    val headers = mapOf("Authorization" to "Bearer $token")
-                    HttpUtil.asyncPostJson(Api.orderAddUrl, headers, jsonObject.toString(), object : Callback {
-                        override fun onFailure(call: Call, e: IOException) {
-                            Logger.e("CommandUtils", "支付订单请求失败: ${e.message}")
-                            callback.onFailure(e.message ?: "未知错误")
-                        }
-
-                        override fun onResponse(call: Call, response: Response) {
-                            val responseBody = response.body?.string()
-                            Logger.i("CommandUtils", "支付订单响应: $responseBody")
-
-                            if (response.isSuccessful) {
-                                callback.onSuccess(response.code, responseBody ?: "")
-                            } else {
-                                Logger.e("CommandUtils", "支付订单请求失败，状态码: ${response.code}")
-                                callback.onFailure("请求失败，状态码: ${response.code}")
-                            }
-                        }
-                    })
-                }
-
-                override fun onFailure(errorMessage: String) {
-                    Logger.e("CommandUtils", "下单前获取token失败: $errorMessage")
-                    callback.onFailure(errorMessage)
-                }
-            })
+            postJsonWithToken(Api.orderAddUrl, jsonObject.toString(), "支付订单", callback)
         } catch (e: Exception) {
             Logger.e("CommandUtils", "构建支付订单请求异常", e)
             callback.onFailure("构建请求异常: ${e.message}")
@@ -101,38 +73,57 @@ object CommandUtils {
             val jsonObject = JSONObject()
             jsonObject.put("deviceId", DeviceUtils.uniqueCode())
             Logger.i("CommandUtils", "设备信息完成请求: ${jsonObject.toString()}")
-            TokenManager.getToken(object : TokenManager.TokenCallback {
-                override fun onSuccess(token: String) {
-                    val headers = mapOf("Authorization" to "Bearer $token")
-                    HttpUtil.asyncPostJson(Api.deviceSettingUrl, headers, jsonObject.toString(), object : Callback {
-
-                        override fun onFailure(call: Call, e: IOException) {
-                            Logger.e("CommandUtils", "设备配置请求失败: ${e.message}")
-                            callback.onFailure(e.message ?: "未知错误")
-                        }
-
-                        override fun onResponse(call: Call, response: Response) {
-                            val responseBody = response.body?.string()
-                            Logger.i("CommandUtils", "设备配置响应: $responseBody")
-                            if (response.isSuccessful) {
-                                callback.onSuccess(response.code, responseBody ?: "")
-                            } else {
-                                Logger.e("CommandUtils", "设备配置请求失败，状态码: ${response.code}")
-                                callback.onFailure("请求失败，状态码: ${response.code}")
-                            }
-                        }
-                    })
-                }
-
-                override fun onFailure(errorMessage: String) {
-                    Logger.e("CommandUtils", "设备配置前获取token失败: $errorMessage")
-                    callback.onFailure(errorMessage)
-                }
-            })
+            postJsonWithToken(Api.deviceSettingUrl, jsonObject.toString(), "设备配置", callback)
         } catch (e: Exception) {
             Logger.e("CommandUtils", "构建设备配置请求异常", e)
             callback.onFailure("构建请求异常: ${e.message}")
         }
+    }
+
+    /**
+     * 带 Authorization 头发起 POST。
+     * 响应 401 时清掉缓存的 token，重新获取 token 后重试一次。
+     */
+    private fun postJsonWithToken(
+        url: String,
+        body: String,
+        label: String,
+        callback: PaymentOrderCallback,
+        retried: Boolean = false
+    ) {
+        TokenManager.getToken(object : TokenManager.TokenCallback {
+            override fun onSuccess(token: String) {
+                val headers = mapOf("Authorization" to "Bearer $token")
+                HttpUtil.asyncPostJson(url, headers, body, object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        Logger.e("CommandUtils", "${label}请求失败: ${e.message}")
+                        callback.onFailure(e.message ?: "未知错误")
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val responseBody = response.body?.string()
+                        Logger.i("CommandUtils", "${label}响应: $responseBody")
+                        if (response.isSuccessful) {
+                            callback.onSuccess(response.code, responseBody ?: "")
+                            return
+                        }
+                        if (response.code == 401 && !retried) {
+                            Logger.w("CommandUtils", "${label}返回401，token可能已失效，清除后重新获取并重试")
+                            TokenManager.clearToken()
+                            postJsonWithToken(url, body, label, callback, retried = true)
+                            return
+                        }
+                        Logger.e("CommandUtils", "${label}请求失败，状态码: ${response.code}")
+                        callback.onFailure("请求失败，状态码: ${response.code}")
+                    }
+                })
+            }
+
+            override fun onFailure(errorMessage: String) {
+                Logger.e("CommandUtils", "${label}前获取token失败: $errorMessage")
+                callback.onFailure(errorMessage)
+            }
+        })
     }
 
 }
