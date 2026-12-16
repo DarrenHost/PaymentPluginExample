@@ -28,8 +28,10 @@ import androidx.core.content.ContextCompat
 import com.gs.lib.hw.payment.params.PayType
 import com.gs.payment.plugin.GeekPalette
 import com.gs.payment.plugin.R
+import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.mdb.MdbBillPaymentManager
 import com.gs.payment.plugin.receiver.StartPayReceiver
+import com.gs.payment.plugin.utils.toYuanText
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -164,6 +166,13 @@ class PayKeepAliveService : Service() {
             gravity = Gravity.END
         }
         countdownText = countdownView
+        val balanceView = TextView(this).apply {
+            text = "Депозит:${LocalAccount.getBalanceFen().toYuanText()}сум"
+            textSize = 20f
+            setTextColor(GeekPalette.TEXT_SECONDARY)
+            maxLines = 1
+            setPadding(0, 0, dp(25), 0)
+        }
         card.addView(
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -181,6 +190,8 @@ class PayKeepAliveService : Service() {
                         )
                     }
                 )
+                // 倒计时左侧显示当前本地账户余额
+                addView(balanceView)
                 addView(countdownView)
             }
         )

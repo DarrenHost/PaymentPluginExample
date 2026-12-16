@@ -8,6 +8,7 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
-    <color name="geek_panel">#FF101820</color>
-    <color name="geek_surface">#FF16232C</color>
+    <!-- 咖啡机风格窗口背景 -->
+    <color name="geek_panel">#FF1E1712</color>
+    <color name="geek_surface">#FF2B2119</color>
 </resources>
