@@ -12,6 +12,7 @@ import com.gs.payment.plugin.manager.CommandUtils
 import com.gs.payment.plugin.manager.Constants
 import com.gs.payment.plugin.manager.PaymentOrderCallback
 import com.gs.payment.plugin.utils.Logger
+import com.gs.payment.plugin.utils.UsbPermissionHelper
 import com.hc.reader.AndroidUSB
 import com.hc.reader.Card
 import org.json.JSONObject
@@ -82,9 +83,17 @@ class StartPayReceiver : BaseBroadReceiver() {
             Logger.w(TAG, "未找到USB读卡器（库匹配失败）")
             return
         }
+        if (usbManager != null && !usbManager.hasPermission(usbDevice)) {
+            Logger.i(TAG, "USB读卡器未授权，尝试ROOT自动授权")
+            UsbPermissionHelper.grantWithRoot(context.applicationContext, usbManager, usbDevice)
+        }
         val openResult = card.OpenReader(usbDevice)
         if (openResult < 0) {
-            Logger.w(TAG, "读取 IC 卡数据失败, 返回值=$openResult")
+            if (openResult.toInt() == -66) {
+                Logger.w(TAG, "读取 IC 卡数据失败, 返回值=$openResult (HC_ERROR_NOPERMISS：未获得系统 USB 授权，请打开应用界面允许 USB 权限弹窗)")
+            } else {
+                Logger.w(TAG, "读取 IC 卡数据失败, 返回值=$openResult")
+            }
             return
         }
         val task = object : ThreadUtils.SimpleTask<String>() {

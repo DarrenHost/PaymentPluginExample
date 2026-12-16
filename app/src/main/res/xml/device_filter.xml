@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 硅芯 CP210x 系列 USB 读卡器：VID=0x10C4(4292)，兼容 PID=528 / 5140 等型号 -->
+    <usb-device vendor-id="4292" product-id="528" />
+    <usb-device vendor-id="4292" product-id="5140" />
+    <usb-device vendor-id="4292" />
+
+    <!-- CROWN Virtual ComPort FS 读卡器：VID=0x0103(259)，PID=0x6061(24673) -->
+    <usb-device vendor-id="259" product-id="24673" />
+    <usb-device vendor-id="259" />
+</resources>

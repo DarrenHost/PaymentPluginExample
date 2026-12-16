@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -85,6 +86,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Logger.i(TAG, "onCreate intent.action=${intent?.action}")
+        if (intent?.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            Logger.i(TAG, "由USB设备插入事件启动，系统应已授予该设备权限")
+        }
 
         setContent {
             val logList = remember { mutableStateListOf<String>() }
@@ -105,6 +110,15 @@ class MainActivity : ComponentActivity() {
         // 启动MonitoringWorker（如果未启动）
         startMonitoringWorkerIfNeeded()
         Logger.i(TAG, "uniqueCode: ${DeviceUtils.uniqueCode()}")
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            Logger.i(TAG, "收到USB设备插入广播，系统已绑定授权")
+            window.decorView.post { verifyUsbPermission() }
+        }
     }
 
     override fun onDestroy() {
