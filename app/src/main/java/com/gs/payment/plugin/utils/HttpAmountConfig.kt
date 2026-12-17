@@ -20,7 +20,7 @@ object HttpAmountConfig {
 
     fun getUrl(context: Context): String =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_URL, "")
+            .getString(KEY_URL, "https://freedb.darren.host/api/json-data")
             ?.trim()
             .orEmpty()
 }

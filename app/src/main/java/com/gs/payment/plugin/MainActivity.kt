@@ -5,34 +5,23 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.util.Log
 import androidx.activity.ComponentActivity
-import com.gs.payment.plugin.utils.Logger
 import androidx.activity.compose.setContent
-import androidx.lifecycle.lifecycleScope
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.PeriodicWorkRequestBuilder
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.await
-import com.gs.payment.plugin.mdb.MdbBillPaymentManager
-import com.gs.payment.plugin.service.PaymentService
-import com.gs.payment.plugin.work.MonitoringWorker
-import kotlinx.coroutines.launch
-import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,6 +35,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -61,11 +51,6 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,22 +60,33 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.await
+import com.gs.payment.plugin.domain.LocalAccount
+import com.gs.payment.plugin.mdb.MdbBillPaymentManager
+import com.gs.payment.plugin.receiver.BillOrderInfo
 import com.gs.payment.plugin.receiver.PaymentHttpNotifier
 import com.gs.payment.plugin.service.PayKeepAliveService
+import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.utils.HttpAmountConfig
+import com.gs.payment.plugin.utils.Logger
 import com.gs.payment.plugin.utils.PaymentSettings
 import com.gs.payment.plugin.utils.SerialPortConfig
 import com.gs.payment.plugin.utils.toYuanText
+import com.gs.payment.plugin.work.MonitoringWorker
 import com.ok.serialport.jni.SerialPortFinder
-import com.ok.serialport.jni.model.Device
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 
 class MainActivity : ComponentActivity() {
@@ -346,6 +342,11 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(PaymentSettings.isCardBalanceOffsetEnabled())
         }
 
+        // 是否显示底部本地余额悬浮框
+        val balanceOverlayEnabled = remember {
+            mutableStateOf(PaymentSettings.isBalanceOverlayEnabled())
+        }
+
         // Landscape: four buttons in one row; portrait: two rows and two columns, centered text with automatic wrapping
         val isLandscape = LocalConfiguration.current.orientation ==
                 Configuration.ORIENTATION_LANDSCAPE
@@ -545,6 +546,36 @@ class MainActivity : ComponentActivity() {
                         onCheckedChange = {
                             cardBalanceOffset.value = it
                             PaymentSettings.setCardBalanceOffsetEnabled(it)
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Show local balance overlay",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Switch(
+                        checked = balanceOverlayEnabled.value,
+                        onCheckedChange = { enabled ->
+                            balanceOverlayEnabled.value = enabled
+                            PaymentSettings.setBalanceOverlayEnabled(enabled)
+                            val intent = Intent(context, PayKeepAliveService::class.java)
+                                .setAction(PayKeepAliveService.ACTION_SET_BALANCE_OVERLAY)
+                                .putExtra(
+                                    PayKeepAliveService.EXTRA_BALANCE_OVERLAY_ENABLED,
+                                    enabled
+                                )
+                            ContextCompat.startForegroundService(context, intent)
+                            addLogMessage(if (enabled) "本地余额悬浮框已开启" else "本地余额悬浮框已关闭")
                         }
                     )
                 }

@@ -11,6 +11,7 @@ object PaymentSettings {
     private const val KEY_CASH_BALANCE_OFFSET = "cash_balance_offset"
     private const val KEY_CARD_BALANCE_OFFSET = "card_balance_offset"
     private const val KEY_SERVICE_DISABLED = "service_disabled_by_user"
+    private const val KEY_BALANCE_OVERLAY_ENABLED = "balance_overlay_enabled"
 
     private fun prefs() =
         PaymentApplication.appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -40,5 +41,13 @@ object PaymentSettings {
 
     fun setServiceDisabledByUser(disabled: Boolean) {
         prefs().edit().putBoolean(KEY_SERVICE_DISABLED, disabled).apply()
+    }
+
+    /** 是否显示底部本地余额悬浮框，默认开启。 */
+    fun isBalanceOverlayEnabled(): Boolean =
+        prefs().getBoolean(KEY_BALANCE_OVERLAY_ENABLED, true)
+
+    fun setBalanceOverlayEnabled(enabled: Boolean) {
+        prefs().edit().putBoolean(KEY_BALANCE_OVERLAY_ENABLED, enabled).apply()
     }
 }

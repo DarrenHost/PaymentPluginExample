@@ -13,23 +13,3 @@ val CoffeeCream = Color(GeekPalette.TEXT_PRIMARY)
 val CoffeeMocha = Color(GeekPalette.TEXT_SECONDARY)
 val CoffeeTerracotta = Color(GeekPalette.DANGER)
 val CoffeeInk = Color(GeekPalette.ON_NEON)
-
-// 兼容旧命名
-val GrayPanel = CoffeeEspresso
-val GraySurface = CoffeeRoast
-val GrayField = CoffeeBean
-val GrayAccent = CoffeeCaramel
-val GrayBorder = CoffeeBronze
-val GrayText = CoffeeCream
-val GrayTextSecondary = CoffeeMocha
-val GrayDanger = CoffeeTerracotta
-val GrayOnAccent = CoffeeInk
-val GeekPanel = CoffeeEspresso
-val GeekSurface = CoffeeRoast
-val GeekField = CoffeeBean
-val GeekNeon = CoffeeCaramel
-val GeekNeonDim = CoffeeBronze
-val GeekText = CoffeeCream
-val GeekTextSecondary = CoffeeMocha
-val GeekDanger = CoffeeTerracotta
-val GeekOnNeon = CoffeeInk

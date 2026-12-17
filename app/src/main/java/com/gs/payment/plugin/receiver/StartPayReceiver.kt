@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.service.PayContract
 import com.gs.payment.plugin.service.PayKeepAliveService
 import com.gs.payment.plugin.service.PaymentService
@@ -29,15 +30,18 @@ class StartPayReceiver : BaseBroadReceiver() {
         val orderMoney = intent.getStringExtra("ORDER_MONEY")
         val productName = intent.getStringExtra("PRODUCT_NAME")
         val scanCode = intent.getStringExtra("SCAN_CODE")
+        val attachCode = intent.getStringExtra("ATTACH_CODE")
         Logger.i(TAG, "PAY_ACTION received. ORDER_ID=$orderId")
         Logger.i(TAG, "PAY_ACTION received. ORDER_MONEY=$orderMoney")
         Logger.i(TAG, "PAY_ACTION received. PRODUCT_NAME=$productName")
         Logger.i(TAG, "PAY_ACTION received. SCAN_CODE=$scanCode")
-
+        Logger.i(TAG, "PAY_ACTION received. ATTACH_CODE=$attachCode")
+        LocalAccount.getAttachCode = attachCode.toString()
         log("PAY_ACTION received. ORDER_ID=$orderId")
         log("PAY_ACTION received. ORDER_MONEY=$orderMoney")
         log("PAY_ACTION received. PRODUCT_NAME=$productName")
         log("PAY_ACTION received. SCAN_CODE=$scanCode")
+        log("PAY_ACTION received. ATTACH_CODE=$attachCode")
 
         if (orderId.isNullOrBlank()) {
             sendResult(context, false, "invalid orderId", "")

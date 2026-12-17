@@ -39,4 +39,7 @@ object LocalAccount {
         setBalanceFen(next)
         return next
     }
+
+    //attachCode
+    var getAttachCode = ""
 }

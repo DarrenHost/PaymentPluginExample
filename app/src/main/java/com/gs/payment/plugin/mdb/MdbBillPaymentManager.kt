@@ -101,6 +101,7 @@ object MdbBillPaymentManager {
     private var resultSent = false
     private var awaitingFinish = false
     private var balanceChargedFen = 0L
+    private var balancePaymentNotified = false
     private var hardwarePaymentStarted = false
     private var settlementDone = false
 
@@ -178,6 +179,7 @@ object MdbBillPaymentManager {
                 sessionOpen = true
                 awaitingFinish = false
                 balanceChargedFen = 0L
+                balancePaymentNotified = false
                 hardwarePaymentStarted = false
                 settlementDone = false
                 // 本地余额抵扣：现金与刷卡各自独立开关，关闭时该支付方式不使用余额
@@ -202,6 +204,7 @@ object MdbBillPaymentManager {
                     val remaining = startBalanceFen - price
                     LocalAccount.setBalanceFen(remaining)
                     balanceChargedFen = price
+                    notifyBalancePayment(price)
                     awaitingFinish = true
                     changeFen = 0L
                     transition(
@@ -243,6 +246,7 @@ object MdbBillPaymentManager {
                     if (payType == PayType.CASH) {
                         LocalAccount.setBalanceFen(0L)
                         balanceChargedFen = startBalanceFen
+                        notifyBalancePayment(startBalanceFen)
                     }
                     awaitingFinish = true
                     emitLog("硬件支付完成: 订单=$orderId, 方式=$payType, 实收 C=${cashFen.toYuanText()}元, " +
@@ -268,6 +272,22 @@ object MdbBillPaymentManager {
                 }
             }
         }
+    }
+
+    /** 纸币支付时把本次余额抵扣金额也记录到 PaymentHttpNotifier，每笔订单只记录一次。 */
+    private fun notifyBalancePayment(amountFen: Long) {
+        if (payType != PayType.CASH || amountFen <= 0L || balancePaymentNotified) return
+        balancePaymentNotified = true
+        emitLog("HTTP订单信息通知（余额支付）: ${amountFen.toYuanText()}元")
+        PaymentHttpNotifier.notifyOrderInfo(
+            BillOrderInfo(
+                balanceFen = LocalAccount.getBalanceFen(),
+                inputFen = amountFen,
+                orderId = currentOrderId,
+                productName = currentProductName,
+                priceFen = priceFen
+            )
+        )
     }
 
     private fun amountCallback() = object : Callback<PayAmountResponse> {

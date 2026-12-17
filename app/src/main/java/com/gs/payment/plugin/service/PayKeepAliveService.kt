@@ -11,7 +11,10 @@ import android.content.IntentFilter
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.CountDownTimer
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -31,6 +34,7 @@ import com.gs.payment.plugin.R
 import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.mdb.MdbBillPaymentManager
 import com.gs.payment.plugin.receiver.StartPayReceiver
+import com.gs.payment.plugin.utils.PaymentSettings
 import com.gs.payment.plugin.utils.toYuanText
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -52,6 +56,17 @@ class PayKeepAliveService : Service() {
     private var overlayView: View? = null
     private var countdownTimer: CountDownTimer? = null
     private var countdownText: TextView? = null
+    private var balanceOverlayView: View? = null
+    private var balanceText: TextView? = null
+    private var balanceClickCount = 0
+    private var lastBalanceClickTime = 0L
+    private val balanceRefreshHandler = Handler(Looper.getMainLooper())
+    private val balanceRefreshRunnable = object : Runnable {
+        override fun run() {
+            updateBalanceText()
+            balanceRefreshHandler.postDelayed(this, BALANCE_REFRESH_INTERVAL_MS)
+        }
+    }
 
     private val showReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -79,6 +94,12 @@ class PayKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
+        if (intent?.action == ACTION_SET_BALANCE_OVERLAY) {
+            val enabled = intent.getBooleanExtra(EXTRA_BALANCE_OVERLAY_ENABLED, true)
+            if (enabled) showBalanceOverlay() else removeBalanceOverlay()
+            return START_STICKY
+        }
+        if (PaymentSettings.isBalanceOverlayEnabled()) showBalanceOverlay() else removeBalanceOverlay()
         if (intent?.hasExtra("ORDER_ID") == true) {
             showOverlay(
                 orderId = intent.getStringExtra("ORDER_ID") ?: "",
@@ -122,6 +143,87 @@ class PayKeepAliveService : Service() {
         }
     }
 
+    /** 底部居中的本地余额悬浮框，连续点击 5 次关闭；再次启动服务时重新显示。 */
+    private fun showBalanceOverlay() {
+        if (!Settings.canDrawOverlays(this)) return
+        if (balanceOverlayView != null) {
+            updateBalanceText()
+            return
+        }
+        val dp = { n: Int -> (resources.displayMetrics.density * n).toInt() }
+        val textView = TextView(this).apply {
+            textSize = 18f
+            setTextColor(GeekPalette.NEON)
+            maxLines = 1
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+        }
+        balanceText = textView
+        updateBalanceText()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(GeekPalette.PANEL)
+                cornerRadius = dp(16).toFloat()
+            }
+            addView(textView)
+            setOnClickListener {
+                val now = SystemClock.uptimeMillis()
+                if (now - lastBalanceClickTime > BALANCE_CLICK_RESET_MS) {
+                    balanceClickCount = 0
+                }
+                lastBalanceClickTime = now
+                balanceClickCount++
+                updateBalanceText()
+                if (balanceClickCount >= BALANCE_CLOSE_CLICKS) {
+                    Log.i(TAG, "Balance overlay closed after $balanceClickCount clicks")
+                    removeBalanceOverlay()
+                }
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            android.graphics.PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(28)
+        }
+        balanceOverlayView = root
+        try {
+            windowManager?.addView(root, params)
+            balanceRefreshHandler.removeCallbacks(balanceRefreshRunnable)
+            balanceRefreshHandler.postDelayed(balanceRefreshRunnable, BALANCE_REFRESH_INTERVAL_MS)
+        } catch (t: Throwable) {
+            Log.w(TAG, "add balance overlay failed: ${t.message}")
+            balanceOverlayView = null
+        }
+    }
+
+    private fun updateBalanceText() {
+        balanceText?.text = "Депозит:${LocalAccount.getBalanceFen().toYuanText()}сум"
+    }
+
+    private fun removeBalanceOverlay() {
+        balanceRefreshHandler.removeCallbacks(balanceRefreshRunnable)
+        balanceOverlayView?.let {
+            try {
+                windowManager?.removeView(it)
+            } catch (_: Throwable) {
+            }
+            balanceOverlayView = null
+        }
+        balanceText = null
+        balanceClickCount = 0
+        lastBalanceClickTime = 0L
+    }
+
     private fun buildOverlayView(
         orderId: String,
         orderMoney: String,
@@ -139,6 +241,7 @@ class PayKeepAliveService : Service() {
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
 
+        // 卡片高度自适应内容，区块间距使用固定值
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -146,21 +249,24 @@ class PayKeepAliveService : Service() {
                 cornerRadius = dp(20).toFloat()
                 setStroke(dp(1), GeekPalette.NEON_DIM)
             }
-            setPadding(dp(22), dp(22), dp(22), dp(22))
+            setPadding(dp(22), dp(32), dp(22), dp(32))
             elevation = dp(12).toFloat()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                gravity = Gravity.CENTER
+                // 底部显示，位于余额悬浮框（y=28dp）上方
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 val margin = dp(24)
-                setMargins(margin, margin, margin, margin)
+                // 与底部余额悬浮框拉开距离
+                setMargins(margin, margin, margin, dp(120))
             }
         }
 
         val countdownView = TextView(this).apply {
             text = "${COUNTDOWN_SECONDS}s"
-            textSize = 14f
+            textSize = 20f
+            letterSpacing = 0.15f
             setTextColor(GeekPalette.NEON)
             setPadding(dp(8), 0, 0, 0)
             gravity = Gravity.END
@@ -168,7 +274,8 @@ class PayKeepAliveService : Service() {
         countdownText = countdownView
         val balanceView = TextView(this).apply {
             text = "Депозит:${LocalAccount.getBalanceFen().toYuanText()}сум"
-            textSize = 20f
+            textSize = 26f
+            letterSpacing = 0.15f
             setTextColor(GeekPalette.TEXT_SECONDARY)
             maxLines = 1
             setPadding(0, 0, dp(25), 0)
@@ -177,11 +284,12 @@ class PayKeepAliveService : Service() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, 0, 0, dp(4))
+                setPadding(0, 0, 0, dp(18))
                 addView(
                     TextView(this@PayKeepAliveService).apply {
                         text = "Select Payment Method"
-                        textSize = 22f
+                        textSize = 28f
+                        letterSpacing = 0.15f
                         setTextColor(GeekPalette.TEXT_PRIMARY)
                         layoutParams = LinearLayout.LayoutParams(
                             0,
@@ -199,7 +307,7 @@ class PayKeepAliveService : Service() {
             View(this).apply {
                 setBackgroundColor(GeekPalette.NEON)
                 layoutParams = LinearLayout.LayoutParams(dp(42), dp(3)).apply {
-                    bottomMargin = dp(14)
+                    bottomMargin = dp(36)
                 }
             }
         )
@@ -208,9 +316,10 @@ class PayKeepAliveService : Service() {
             card.addView(
                 TextView(this).apply {
                     text = label
-                    textSize = 13f
+                    textSize = 20f
+                    letterSpacing = 0.15f
                     setTextColor(GeekPalette.TEXT_SECONDARY)
-                    setPadding(0, 0, 0, dp(4))
+                    setPadding(0, 0, 0, dp(16))
                 }
             )
         }
@@ -218,9 +327,10 @@ class PayKeepAliveService : Service() {
         card.addView(
             TextView(this).apply {
                 text = "¥$orderMoney"
-                textSize = 26f
+                textSize = 40f
+                letterSpacing = 0.15f
                 setTextColor(GeekPalette.NEON)
-                setPadding(0, dp(2), 0, dp(8))
+                setPadding(0, dp(6), 0, dp(24))
             }
         )
         if (productName.isNotBlank()) addInfo("Product: $productName")
@@ -230,7 +340,7 @@ class PayKeepAliveService : Service() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(16), dp(14), dp(16), dp(14))
+                setPadding(dp(20), dp(26), dp(20), dp(26))
                 background = GradientDrawable().apply {
                     setColor(GeekPalette.FIELD)
                     cornerRadius = dp(12).toFloat()
@@ -239,7 +349,7 @@ class PayKeepAliveService : Service() {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(12) }
+                ).apply { topMargin = dp(28) }
                 setOnClickListener {
                     Log.i(TAG, "Payment method selected: $method")
                     removeOverlay()
@@ -251,8 +361,8 @@ class PayKeepAliveService : Service() {
                 ImageView(this).apply {
                     setImageResource(iconRes)
                     setColorFilter(GeekPalette.NEON)
-                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
-                        marginEnd = dp(14)
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply {
+                        marginEnd = dp(18)
                     }
                     contentDescription = title
                 }
@@ -265,7 +375,8 @@ class PayKeepAliveService : Service() {
             texts.addView(
                 TextView(this).apply {
                     text = title
-                    textSize = 16f
+                    textSize = 24f
+                    letterSpacing = 0.15f
                     setTextColor(GeekPalette.TEXT_PRIMARY)
                 }
             )
@@ -273,7 +384,7 @@ class PayKeepAliveService : Service() {
             row.addView(
                 TextView(this).apply {
                     text = "›"
-                    textSize = 24f
+                    textSize = 36f
                     setTextColor(GeekPalette.NEON)
                     setPadding(dp(8), 0, 0, 0)
                 }
@@ -287,6 +398,8 @@ class PayKeepAliveService : Service() {
         card.addView(
             Button(this).apply {
                 text = "Cancel"
+                textSize = 22f
+                letterSpacing = 0.12f
                 isAllCaps = false
                 setTextColor(GeekPalette.DANGER)
                 background = GradientDrawable().apply {
@@ -294,10 +407,11 @@ class PayKeepAliveService : Service() {
                     cornerRadius = dp(10).toFloat()
                     setStroke(dp(1), GeekPalette.DANGER)
                 }
+                setPadding(dp(16), dp(16), dp(16), dp(16))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(18) }
+                ).apply { topMargin = dp(32) }
                 setOnClickListener {
                     MdbBillPaymentManager.cancelPayment()
                     sendResult(false, "user cancel", orderMoney, "", "", orderId)
@@ -418,6 +532,7 @@ class PayKeepAliveService : Service() {
 
     override fun onDestroy() {
         removeOverlay()
+        removeBalanceOverlay()
         unregisterReceiver(showReceiver)
         super.onDestroy()
     }
@@ -427,6 +542,8 @@ class PayKeepAliveService : Service() {
     companion object {
         private const val TAG = "PaymentPlugin.Overlay"
         const val SHOW_INPUT_ACTION = "com.coffeeji.payment.plugin.SHOW_INPUT_ACTION"
+        const val ACTION_SET_BALANCE_OVERLAY = "com.gs.payment.plugin.ACTION_SET_BALANCE_OVERLAY"
+        const val EXTRA_BALANCE_OVERLAY_ENABLED = "BALANCE_OVERLAY_ENABLED"
         const val LOG_ACTION = "com.gs.payment.plugin.LOG_ACTION"
         const val LOG_MESSAGE_KEY = "LOG_MESSAGE_KEY"
         const val METHOD_CASH = "CASH"
@@ -434,5 +551,8 @@ class PayKeepAliveService : Service() {
         private const val NOTIFICATION_ID = 1003
         private const val COUNTDOWN_SECONDS = 60
         private const val COUNTDOWN_MS = COUNTDOWN_SECONDS * 1_000L
+        private const val BALANCE_CLOSE_CLICKS = 5
+        private const val BALANCE_CLICK_RESET_MS = 1_500L
+        private const val BALANCE_REFRESH_INTERVAL_MS = 1_000L
     }
 }

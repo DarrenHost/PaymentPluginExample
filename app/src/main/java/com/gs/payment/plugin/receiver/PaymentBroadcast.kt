@@ -17,11 +17,11 @@ object PaymentBroadcast {
 
     /** 收到一张纸币时回传其金额。 */
     fun notifyBillAmount(billFen: Long) {
-        val amountYuan = billFen.toYuanText()
+        val amount = billFen.toYuanText()
         val intent = Intent(AMOUNT_ACTION).apply {
-            putExtra(PAY_AMOUNT, amountYuan)
+            putExtra(PAY_AMOUNT, amount)
         }
         PaymentApplication.appContext.sendBroadcast(intent)
-        Logger.i(TAG, "金额回传: $amountYuan yuan")
+        Logger.i(TAG, "金额回传: $amount yuan")
     }
 }

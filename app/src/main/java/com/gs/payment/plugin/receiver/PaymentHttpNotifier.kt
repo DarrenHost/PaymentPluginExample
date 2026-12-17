@@ -1,6 +1,7 @@
 package com.gs.payment.plugin.receiver
 
 import com.gs.payment.plugin.PaymentApplication
+import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.utils.HttpAmountConfig
 import com.gs.payment.plugin.utils.Logger
 import com.gs.payment.plugin.utils.toYuanText
@@ -17,6 +18,7 @@ import java.net.URI
 private const val TAG = "PaymentHttpNotifier"
 private const val CONNECT_TIMEOUT_MS = 5_000
 private const val READ_TIMEOUT_MS = 5_000
+private const val MAX_ERROR_BODY_CHARS = 4_096
 
 /** 纸币器交易订单信息通知参数，内部金额单位均为分，通知 JSON 统一转为元。 */
 data class BillOrderInfo(
@@ -59,12 +61,23 @@ object PaymentHttpNotifier {
     }
 
     private fun postJson(url: String, info: BillOrderInfo) {
-        val payload = JSONObject()
-            .put("balanceYuan", info.balanceFen.toYuanText())
-            .put("amountYuan", info.inputFen.toYuanText())
+        // 通知内容（金额单位：元），作为 FreeDB 记录的 content 字段（JSON 字符串）
+        val orderContent = JSONObject()
+            .put("balance", info.balanceFen.toYuanText())
+            .put("amount", info.inputFen.toYuanText())
             .put("orderId", info.orderId)
             .put("productName", info.productName)
-            .put("priceYuan", info.priceFen.toYuanText())
+            .put("price", info.priceFen.toYuanText())
+            .put("attachCode", LocalAccount.getAttachCode)
+            .toString()
+        // FreeDB POST /api/json-data 要求 name 等记录字段，订单信息放入 content
+        val payload = JSONObject()
+            .put("name", "Pay Order-${info.orderId}")
+            .put("parent_name", "Pay Order")
+            .put("parent_code", "payment-orders")
+            .put("content", orderContent)
+            .put("status", 1)
+            .put("create_user", "payment-plugin")
             .toString()
 
         var connection: HttpURLConnection? = null
@@ -77,16 +90,40 @@ object PaymentHttpNotifier {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
             }
+            Logger.i(TAG, "HTTP订单信息通知请求: url=$url, payload=$payload")
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             val code = connection.responseCode
             if (code in 200..299) {
                 Logger.i(TAG, "HTTP订单信息通知成功: code=$code, orderId=${info.orderId}")
             } else {
-                Logger.e(TAG, "HTTP订单信息通知失败: code=$code, orderId=${info.orderId}")
+                val errorBody = readResponseBody(connection.errorStream)
+                Logger.e(
+                    TAG,
+                    "HTTP订单信息通知失败: code=$code, orderId=${info.orderId}, " +
+                            "url=$url, response=$errorBody, payload=$payload"
+                )
             }
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun readResponseBody(stream: java.io.InputStream?): String = try {
+        stream?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+            buildString {
+                val buffer = CharArray(1024)
+                var total = 0
+                while (total < MAX_ERROR_BODY_CHARS) {
+                    val read = reader.read(buffer)
+                    if (read <= 0) break
+                    val take = minOf(read, MAX_ERROR_BODY_CHARS - total)
+                    append(buffer, 0, take)
+                    total += take
+                }
+            }
+        }.orEmpty()
+    } catch (_: Throwable) {
+        ""
     }
 }
