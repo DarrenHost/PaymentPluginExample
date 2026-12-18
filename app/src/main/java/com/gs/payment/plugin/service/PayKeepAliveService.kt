@@ -326,7 +326,7 @@ class PayKeepAliveService : Service() {
 
         card.addView(
             TextView(this).apply {
-                text = "¥$orderMoney"
+                text = "CyM$orderMoney"
                 textSize = 40f
                 letterSpacing = 0.15f
                 setTextColor(GeekPalette.NEON)
