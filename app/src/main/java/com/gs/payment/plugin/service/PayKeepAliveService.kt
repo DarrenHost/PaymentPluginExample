@@ -541,6 +541,31 @@ class PayKeepAliveService : Service() {
 
     companion object {
         private const val TAG = "PaymentPlugin.Overlay"
+
+        /** 开机/后台拉起常驻服务，确保余额悬浮框先恢复显示。 */
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, PayKeepAliveService::class.java))
+        }
+
+        /**
+         * 直接通过显式 Intent 传递订单信息并显示支付悬浮框。
+         * 不再依赖广播：服务首次创建时 onStartCommand 一定会收到该 Intent，避免开机后第一次丢失。
+         */
+        fun showPayment(
+            context: Context,
+            orderId: String,
+            orderMoney: String,
+            productName: String,
+            scanCode: String
+        ) {
+            val intent = Intent(context, PayKeepAliveService::class.java)
+                .putExtra("ORDER_ID", orderId)
+                .putExtra(PayContract.EXTRA_ORDER_MONEY, orderMoney)
+                .putExtra(PayContract.EXTRA_PRODUCT_NAME, productName)
+                .putExtra(PayContract.EXTRA_SCAN_CODE, scanCode)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
         const val SHOW_INPUT_ACTION = "com.coffeeji.payment.plugin.SHOW_INPUT_ACTION"
         const val ACTION_SET_BALANCE_OVERLAY = "com.gs.payment.plugin.ACTION_SET_BALANCE_OVERLAY"
         const val EXTRA_BALANCE_OVERLAY_ENABLED = "BALANCE_OVERLAY_ENABLED"

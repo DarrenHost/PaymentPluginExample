@@ -3,9 +3,7 @@
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import androidx.core.content.ContextCompat
 import com.gs.payment.plugin.domain.LocalAccount
-import com.gs.payment.plugin.service.PayContract
 import com.gs.payment.plugin.service.PayKeepAliveService
 import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.utils.Logger
@@ -56,21 +54,17 @@ class StartPayReceiver : BaseBroadReceiver() {
         try {
             // 用户退出应用后串口已关闭，这里重新拉起支付服务以恢复串口连接
             PaymentService.start(context)
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, PayKeepAliveService::class.java)
+            PayKeepAliveService.showPayment(
+                context = context,
+                orderId = orderId,
+                orderMoney = orderMoney,
+                productName = productName ?: "",
+                scanCode = scanCode ?: ""
             )
-            val showIntent = Intent(PayKeepAliveService.SHOW_INPUT_ACTION).apply {
-                putExtra("ORDER_ID", orderId)
-                putExtra(PayContract.EXTRA_ORDER_MONEY, orderMoney)
-                putExtra(PayContract.EXTRA_PRODUCT_NAME, productName)
-                putExtra(PayContract.EXTRA_SCAN_CODE, scanCode)
-            }
-            context.sendBroadcast(showIntent)
-            log("Forwarded SHOW_INPUT_ACTION to PayKeepAliveService (overlay)")
+            log("Forwarded payment info to PayKeepAliveService (overlay)")
         } catch (t: Throwable) {
-            Log.e(TAG, "Failed to forward SHOW_INPUT_ACTION", t)
-            log("Failed to forward SHOW_INPUT_ACTION: ${t.message}")
+            Log.e(TAG, "Failed to forward payment info", t)
+            log("Failed to forward payment info: ${t.message}")
             sendResult(context, false, "forward failed", orderMoney.orEmpty())
         }
     }

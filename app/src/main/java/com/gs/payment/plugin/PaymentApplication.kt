@@ -12,6 +12,7 @@ import com.elvishew.xlog.printer.Printer
 import com.elvishew.xlog.printer.file.FilePrinter
 import com.elvishew.xlog.printer.file.backup.NeverBackupStrategy
 import com.elvishew.xlog.printer.file.clean.FileLastModifiedCleanStrategy
+import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.utils.LogFileNameGenerator
 import java.io.File
 
@@ -31,6 +32,8 @@ class PaymentApplication : Application() {
         super.onCreate()
         appContext = applicationContext
         initLog()
+        // 首次启动时把 SharedPreferences 中的旧余额迁移到外部文件
+        LocalAccount.getBalanceFen()
     }
 
     /**
