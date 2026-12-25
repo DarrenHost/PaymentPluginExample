@@ -47,11 +47,15 @@ class StartPayReceiver : BaseBroadReceiver() {
         Handler(Looper.getMainLooper())
             .postDelayed({
                 try {
-                    sendResult(context, true, "", "11.0")
+                    if (orderMoney != null) {
+                        sendResult(context, true, "", orderMoney)
+                    }
                 } catch (t: Throwable) {
                     Log.e(TAG, "Error while sending PAY_STATE_ACTION", t)
                     log("Error while sending PAY_STATE_ACTION:${t.message}")
-                    sendResult(context, false, "internal error", "11.0")
+                    if (orderMoney != null) {
+                        sendResult(context, false, "internal error", orderMoney)
+                    }
                 }
             }, 5 * 1000)
     }
