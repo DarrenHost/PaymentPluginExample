@@ -13,6 +13,7 @@ import com.elvishew.xlog.printer.Printer
 import com.elvishew.xlog.printer.file.FilePrinter
 import com.elvishew.xlog.printer.file.backup.NeverBackupStrategy
 import com.elvishew.xlog.printer.file.clean.FileLastModifiedCleanStrategy
+import com.gs.payment.plugin.utils.LanguageManager
 import com.gs.payment.plugin.utils.LogFileNameGenerator
 import java.io.File
 
@@ -25,6 +26,10 @@ class PaymentApplication : Application() {
     companion object {
         lateinit var appContext: Context
             private set
+    }
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(LanguageManager.applyLocale(base))
     }
 
     override fun onCreate() {

@@ -4,4 +4,24 @@
     <string name="payment_service_task_running">支付服务正在运行</string>
     <string name="payment_service_channel_name">支付服务通道</string>
     <string name="payment_service_channel_description">支付服务通知通道</string>
+
+    <!-- MainActivity -->
+    <string name="debug_title">插件支付调试日志</string>
+    <string name="log_count">数量</string>
+    <string name="clear_log">清空日志</string>
+    <string name="no_log">当前没有日志内容</string>
+    <string name="btn_start_pay">发起支付</string>
+    <string name="btn_cancel_pay">取消支付</string>
+    <string name="btn_feedback_success">反馈支付-成功</string>
+    <string name="btn_feedback_fail">反馈支付-失败</string>
+
+    <!-- PayKeepAliveService 悬浮确认框 -->
+    <string name="confirm_title">是否确认支付，并开始制作</string>
+    <string name="price_label">价格</string>
+    <string name="btn_cancel">取消</string>
+    <string name="btn_confirm">确定</string>
+    <string name="msg_pay_success_making">支付成功，开始制作</string>
+    <string name="keepalive_channel_name">支付保活服务</string>
+    <string name="keepalive_title">支付保活服务已启用</string>
+    <string name="keepalive_text">后台收到支付请求时确认支付并开始制作</string>
 </resources>

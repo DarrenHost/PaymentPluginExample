@@ -2,9 +2,8 @@ package com.gs.payment.plugin.receiver
 
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
+import com.gs.payment.plugin.service.PayKeepAliveService
 
 class StartPayReceiver : BaseBroadReceiver() {
 
@@ -43,21 +42,26 @@ class StartPayReceiver : BaseBroadReceiver() {
             sendResult(context, false, "invalid orderId", "")
             return
         }
+        if (orderMoney.isNullOrBlank()) {
+            sendResult(context, false, "invalid orderMoney", "")
+            return
+        }
 
-        Handler(Looper.getMainLooper())
-            .postDelayed({
-                try {
-                    if (orderMoney != null) {
-                        sendResult(context, true, "", orderMoney)
-                    }
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Error while sending PAY_STATE_ACTION", t)
-                    log("Error while sending PAY_STATE_ACTION:${t.message}")
-                    if (orderMoney != null) {
-                        sendResult(context, false, "internal error", orderMoney)
-                    }
-                }
-            }, 5 * 1000)
+        // 拉起常驻服务并直接显示确认弹窗，结果由 PayKeepAliveService 通过 RESULT_ACTION 广播
+        try {
+            PayKeepAliveService.showPayment(
+                context = context,
+                orderId = orderId,
+                orderMoney = orderMoney,
+                productName = productName ?: "",
+                scanCode = scanCode ?: ""
+            )
+            log("Forwarded PAY_ACTION to PayKeepAliveService (confirm overlay)")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to forward PAY_ACTION", t)
+            log("Failed to forward PAY_ACTION: ${t.message}")
+            sendResult(context, false, "forward failed", orderMoney)
+        }
     }
 
     private fun sendResult(

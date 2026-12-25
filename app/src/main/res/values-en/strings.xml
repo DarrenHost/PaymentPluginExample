@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">PaymentPluginExample</string>
+    <string name="payment_service_running">Payment service running</string>
+    <string name="payment_service_task_running">Payment service is running</string>
+    <string name="payment_service_channel_name">Payment service channel</string>
+    <string name="payment_service_channel_description">Payment service notification channel</string>
+
+    <!-- MainActivity -->
+    <string name="debug_title">Plugin payment debug log</string>
+    <string name="log_count">Count</string>
+    <string name="clear_log">Clear Log</string>
+    <string name="no_log">There is no log content at this time</string>
+    <string name="btn_start_pay">Initiate payments</string>
+    <string name="btn_cancel_pay">Cancel payment</string>
+    <string name="btn_feedback_success">Feedback payment-success</string>
+    <string name="btn_feedback_fail">Feedback payment-Fail</string>
+
+    <!-- PayKeepAliveService 悬浮确认框 -->
+    <string name="confirm_title">Confirm payment and start making?</string>
+    <string name="price_label">Price</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="btn_confirm">Confirm</string>
+    <string name="msg_pay_success_making">Payment successful, start making</string>
+    <string name="keepalive_channel_name">Payment Keep-Alive Service</string>
+    <string name="keepalive_title">Payment Keep-Alive Enabled</string>
+    <string name="keepalive_text">Confirm payment when a payment request arrives in the background</string>
+</resources>

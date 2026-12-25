@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.gs.payment.plugin.R
+import com.gs.payment.plugin.utils.LanguageManager
 import com.gs.payment.plugin.work.RestartWatchWorker
 import java.util.concurrent.TimeUnit
 
@@ -45,6 +46,10 @@ class PaymentService : Service() {
         }
     }
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(LanguageManager.applyLocale(base))
+    }
+
     @SuppressLint("ForegroundServiceType")
     override fun onCreate() {
         super.onCreate()
@@ -72,7 +77,7 @@ class PaymentService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.payment_service_running))
             .setContentText(getString(R.string.payment_service_task_running))
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_launcher)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
     }

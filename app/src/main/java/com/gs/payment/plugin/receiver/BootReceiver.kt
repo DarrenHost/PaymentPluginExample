@@ -7,6 +7,7 @@ import com.gs.payment.plugin.utils.Logger
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.gs.payment.plugin.service.PayKeepAliveService
 import com.gs.payment.plugin.service.PaymentService
 import com.gs.payment.plugin.work.MonitoringWorker
 import java.util.concurrent.TimeUnit
@@ -37,7 +38,12 @@ class BootReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Logger.e(TAG, "开机启动PaymentService失败", e)
         }
-
+        try {
+            PayKeepAliveService.start(appContext)
+            Logger.i(TAG, "开机后已启动PayKeepAliveService")
+        } catch (e: Exception) {
+            Logger.e(TAG, "开机启动PayKeepAliveService失败", e)
+        }
         startMonitoring(appContext)
     }
 

@@ -26,21 +26,25 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gs.payment.plugin.utils.LanguageManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,14 +70,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LanguageManager.applyLocale(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         setContent {
             val logList = remember { mutableStateListOf<String>() }
             logState = logList
+            var isEnglish by remember { mutableStateOf(LanguageManager.isEnglish()) }
 
-            ScrollableLogApp(logList)
+            ScrollableLogApp(
+                logList = logList,
+                isEnglish = isEnglish,
+                onLanguageChange = { enabled ->
+                    LanguageManager.setEnglish(enabled)
+                    isEnglish = enabled
+                    recreate()
+                }
+            )
         }
         val filter = IntentFilter(LOG_ACTION)
         registerReceiver(receiver, filter)
@@ -110,21 +127,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Initiate payment - Scanner
-     * This method is limited to test data communication and does not contain business logic, and payment status control needs to be controlled by the business itself
-     */
-    private fun startPayScan() {
-        val intent = Intent("com.coffeeji.payment.plugin.PAY_ACTION")
-        intent.setPackage(packageName)
-        intent.putExtra("ORDER_ID", "100001")
-        intent.putExtra("ORDER_MONEY", "10")
-        intent.putExtra("PRODUCT_ID", "1002001")
-        intent.putExtra("PRODUCT_NAME", "Test the product name")
-        intent.putExtra("SCAN_CODE", "a1223454565")
-        sendBroadcast(intent)
-    }
-
-    /**
      * Cancel payment
      * This method is limited to test data communication and does not contain business logic, and payment status control needs to be controlled by the business itself
      */
@@ -151,7 +153,11 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    fun ScrollableLogApp(logList: List<String>) {
+    fun ScrollableLogApp(
+        logList: List<String>,
+        isEnglish: Boolean,
+        onLanguageChange: (Boolean) -> Unit
+    ) {
         val lazyListState = rememberLazyListState()
 
         // 自动滚动到底部
@@ -166,24 +172,31 @@ class MainActivity : ComponentActivity() {
                 TopAppBar(
                     title = {
                         Text(
-                            text = "Plugin payment debug log",
+                            text = stringResource(R.string.debug_title),
                             fontWeight = FontWeight.Bold
                         )
                     },
                     actions = {
+                        TextButton(onClick = { onLanguageChange(!isEnglish) }) {
+                            Text(
+                                text = if (isEnglish) "中文" else "EN",
+                                fontSize = 14.sp,
+                                color = Color.Black
+                            )
+                        }
                         Text(
-                            text = "Count: ${logList.size}",
+                            text = stringResource(R.string.log_count) + ": ${logList.size}",
                             modifier = Modifier.padding(end = 16.dp),
                             fontSize = 14.sp
                         )
                         TextButton(onClick = { clearLogMessages() }) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
-                                contentDescription = "Clear Log",
+                                contentDescription = stringResource(R.string.clear_log),
                                 tint = Color.Black
                             )
                             Text(
-                                text = "Clear Log",
+                                text = stringResource(R.string.clear_log),
                                 fontSize = 14.sp,
                                 color = Color.Black
                             )
@@ -206,7 +219,7 @@ class MainActivity : ComponentActivity() {
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "There is no log content at this time",
+                            text = stringResource(R.string.no_log),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 16.sp
                         )
@@ -249,15 +262,7 @@ class MainActivity : ComponentActivity() {
                             startPay()
                         }
                     ) {
-                        Text("Initiate payments")
-                    }
-
-                    Button(
-                        onClick = {
-                            startPayScan()
-                        }
-                    ) {
-                        Text("Initiate payments-Scanner")
+                        Text(stringResource(R.string.btn_start_pay))
                     }
 
                     Button(
@@ -265,7 +270,7 @@ class MainActivity : ComponentActivity() {
                             cancelPay()
                         }
                     ) {
-                        Text("Cancel payment")
+                        Text(stringResource(R.string.btn_cancel_pay))
                     }
 
                     Button(
@@ -273,14 +278,14 @@ class MainActivity : ComponentActivity() {
                             feedbackPay(true)
                         }
                     ) {
-                        Text("Feedback payment-success")
+                        Text(stringResource(R.string.btn_feedback_success))
                     }
                     Button(
                         onClick = {
                             feedbackPay(false)
                         }
                     ) {
-                        Text("Feedback payment-Fail")
+                        Text(stringResource(R.string.btn_feedback_fail))
                     }
                 }
             }
