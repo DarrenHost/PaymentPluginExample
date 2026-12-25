@@ -88,7 +88,7 @@ class PayKeepAliveService : Service() {
     ) {
         // 默认已同意悬浮窗权限，直接添加视图；失败由下方 try/catch 兜底
         removeOverlay()
-        val root = buildOverlayView(orderId, orderMoney)
+        val root = buildOverlayView(localizedContext(), orderId, orderMoney)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -109,13 +109,17 @@ class PayKeepAliveService : Service() {
         }
     }
 
+    /** 服务长期存活，attachBaseContext 只在创建时生效；每次取文案时按最新语言重新应用 Locale。 */
+    private fun localizedContext(): Context = LanguageManager.applyLocale(this)
+
     private fun buildOverlayView(
+        ctx: Context,
         orderId: String,
         orderMoney: String
     ): View {
-        val dp = { n: Int -> (resources.displayMetrics.density * n).toInt() }
+        val dp = { n: Int -> (ctx.resources.displayMetrics.density * n).toInt() }
 
-        val root = FrameLayout(this).apply {
+        val root = FrameLayout(ctx).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -124,7 +128,7 @@ class PayKeepAliveService : Service() {
             setBackgroundColor(android.graphics.Color.TRANSPARENT)
         }
 
-        val card = LinearLayout(this).apply {
+        val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_dialog_main)
             setPadding(dp(22), dp(32), dp(22), dp(32))
@@ -140,7 +144,7 @@ class PayKeepAliveService : Service() {
             }
         }
 
-        val countdownView = TextView(this).apply {
+        val countdownView = TextView(ctx).apply {
             text = "${COUNTDOWN_SECONDS}s"
             textSize = 20f
             letterSpacing = 0.15f
@@ -150,13 +154,13 @@ class PayKeepAliveService : Service() {
         }
         countdownText = countdownView
         card.addView(
-            LinearLayout(this).apply {
+            LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, 0, 0, dp(18))
                 addView(
-                    TextView(this@PayKeepAliveService).apply {
-                        text = getString(R.string.confirm_title)
+                    TextView(ctx).apply {
+                        text = ctx.getString(R.string.confirm_title)
                         textSize = 28f
                         letterSpacing = 0.15f
                         setTextColor(GeekPalette.TEXT_PRIMARY)
@@ -171,7 +175,7 @@ class PayKeepAliveService : Service() {
             }
         )
         card.addView(
-            View(this).apply {
+            View(ctx).apply {
                 setBackgroundColor(GeekPalette.NEON)
                 layoutParams = LinearLayout.LayoutParams(dp(42), dp(3)).apply {
                     bottomMargin = dp(36)
@@ -179,8 +183,8 @@ class PayKeepAliveService : Service() {
             }
         )
         card.addView(
-            TextView(this).apply {
-                text = "${getString(R.string.price_label)}: $orderMoney"
+            TextView(ctx).apply {
+                text = "${ctx.getString(R.string.price_label)}: $orderMoney"
                 textSize = 40f
                 letterSpacing = 0.15f
                 setTextColor(GeekPalette.NEON)
@@ -188,7 +192,7 @@ class PayKeepAliveService : Service() {
             }
         )
 
-        val buttonRow = LinearLayout(this).apply {
+        val buttonRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -197,8 +201,8 @@ class PayKeepAliveService : Service() {
         }
 
         buttonRow.addView(
-            Button(this).apply {
-                text = getString(R.string.btn_cancel)
+            Button(ctx).apply {
+                text = ctx.getString(R.string.btn_cancel)
                 textSize = 22f
                 letterSpacing = 0.12f
                 isAllCaps = false
@@ -222,8 +226,8 @@ class PayKeepAliveService : Service() {
         )
 
         buttonRow.addView(
-            Button(this).apply {
-                text = getString(R.string.btn_confirm)
+            Button(ctx).apply {
+                text = ctx.getString(R.string.btn_confirm)
                 textSize = 22f
                 letterSpacing = 0.12f
                 isAllCaps = false
@@ -242,7 +246,7 @@ class PayKeepAliveService : Service() {
                 setOnClickListener {
                     Log.i(TAG, "Payment confirmed, start making. order=$orderId")
                     removeOverlay()
-                    sendResult(true, getString(R.string.msg_pay_success_making), orderMoney, "", "", orderId)
+                    sendResult(true, localizedContext().getString(R.string.msg_pay_success_making), orderMoney, "", "", orderId)
                 }
             }
         )
@@ -306,18 +310,19 @@ class PayKeepAliveService : Service() {
     }
 
     private fun buildNotification(): Notification {
+        val ctx = localizedContext()
         val channelId = "pay_keepalive_channel"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(
                 channelId,
-                getString(R.string.keepalive_channel_name),
+                ctx.getString(R.string.keepalive_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+            ctx.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
-        return NotificationCompat.Builder(this, channelId)
-            .setContentTitle(getString(R.string.keepalive_title))
-            .setContentText(getString(R.string.keepalive_text))
+        return NotificationCompat.Builder(ctx, channelId)
+            .setContentTitle(ctx.getString(R.string.keepalive_title))
+            .setContentText(ctx.getString(R.string.keepalive_text))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
