@@ -26,7 +26,7 @@ object PaymentSettings {
 
     /** 刷卡支付是否允许用本地余额抵扣，默认开启（保持原有行为）。 */
     fun isCardBalanceOffsetEnabled(): Boolean =
-        prefs().getBoolean(KEY_CARD_BALANCE_OFFSET, true)
+        prefs().getBoolean(KEY_CARD_BALANCE_OFFSET, false)
 
     fun setCardBalanceOffsetEnabled(enabled: Boolean) {
         prefs().edit().putBoolean(KEY_CARD_BALANCE_OFFSET, enabled).apply()
