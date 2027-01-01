@@ -28,21 +28,22 @@ object Logger {
      * Error级别日志
      */
     fun e(tag: String, message: String) {
-        XLog.e(message)
+        XLog.tag(tag).e(message)
     }
 
     /**
      * Error级别日志（带异常）
+     * 异常类型和 message 写入正文：XLog 遇到 UnknownHostException 会丢弃堆栈。
      */
     fun e(tag: String, message: String, throwable: Throwable) {
-        XLog.e(message, throwable)
+        XLog.tag(tag).e("$message: ${throwableSummary(throwable)}", throwable)
     }
 
     /**
      * Error级别日志（仅异常）
      */
     fun e(tag: String, throwable: Throwable) {
-        XLog.e(throwable)
+        XLog.tag(tag).e(throwableSummary(throwable), throwable)
     }
 
     /**
@@ -63,5 +64,12 @@ object Logger {
             if (throwable != null) e(tag, message, throwable) else e(tag, message)
         }
     }
+}
+
+/** 异常摘要，保证 UnknownHostException 也能写进日志文件。 */
+internal fun throwableSummary(throwable: Throwable): String {
+    val name = throwable.javaClass.name
+    val message = throwable.message
+    return if (message.isNullOrBlank()) name else "$name: $message"
 }
 

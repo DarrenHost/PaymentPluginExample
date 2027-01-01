@@ -9,10 +9,12 @@ import com.gs.payment.plugin.utils.toYuanText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 
@@ -20,6 +22,8 @@ private const val TAG = "PaymentHttpNotifier"
 private const val CONNECT_TIMEOUT_MS = 5_000
 private const val READ_TIMEOUT_MS = 5_000
 private const val MAX_ERROR_BODY_CHARS = 4_096
+private const val MAX_ATTEMPTS = 3
+private val RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L)
 
 /** 纸币器交易订单信息通知参数，内部金额单位均为分，通知 JSON 统一转为元。 */
 data class BillOrderInfo(
@@ -56,8 +60,30 @@ object PaymentHttpNotifier {
 
         scope.launch {
             sendMutex.withLock {
-                runCatching { postJson(url, info) }
-                    .onFailure { Logger.e(TAG, "HTTP订单信息通知失败", it) }
+                var lastError: Throwable? = null
+                for (attempt in 1..MAX_ATTEMPTS) {
+                    val result = runCatching { postJson(url, info) }
+                    if (result.isSuccess) return@withLock
+                    val error = result.exceptionOrNull() ?: continue
+                    lastError = error
+                    Logger.e(
+                        TAG,
+                        "HTTP订单信息通知失败: attempt=$attempt/$MAX_ATTEMPTS, " +
+                                "orderId=${info.orderId}, url=$url",
+                        error
+                    )
+                    if (attempt < MAX_ATTEMPTS) {
+                        delay(RETRY_DELAYS_MS[attempt - 1])
+                    }
+                }
+                val finalError = lastError
+                if (finalError != null) {
+                    Logger.e(
+                        TAG,
+                        "HTTP订单信息通知最终失败: orderId=${info.orderId}, url=$url",
+                        finalError
+                    )
+                }
             }
         }
     }
@@ -102,11 +128,8 @@ object PaymentHttpNotifier {
                 Logger.i(TAG, "HTTP订单信息通知成功: code=$code, orderId=${info.orderId}")
             } else {
                 val errorBody = readResponseBody(connection.errorStream)
-                Logger.e(
-                    TAG,
-                    "HTTP订单信息通知失败: code=$code, orderId=${info.orderId}, " +
-                            "url=$url, response=$errorBody, payload=$payload"
-                )
+                // 非 2xx 视为失败并抛出，供上层按同一路径重试
+                throw IOException("code=$code, response=$errorBody")
             }
         } finally {
             connection?.disconnect()
