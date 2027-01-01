@@ -285,7 +285,8 @@ object MdbBillPaymentManager {
                 inputFen = amountFen,
                 orderId = currentOrderId,
                 productName = currentProductName,
-                priceFen = priceFen
+                priceFen = priceFen,
+                payType = payType.name
             )
         )
     }
@@ -313,7 +314,8 @@ object MdbBillPaymentManager {
                                 inputFen = delta,
                                 orderId = currentOrderId,
                                 productName = currentProductName,
-                                priceFen = priceFen
+                                priceFen = priceFen,
+                                payType = payType.name
                             )
                         )
                     }

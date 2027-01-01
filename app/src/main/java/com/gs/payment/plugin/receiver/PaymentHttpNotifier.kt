@@ -1,5 +1,6 @@
 package com.gs.payment.plugin.receiver
 
+import com.gs.payment.plugin.BuildConfig
 import com.gs.payment.plugin.PaymentApplication
 import com.gs.payment.plugin.domain.LocalAccount
 import com.gs.payment.plugin.utils.HttpAmountConfig
@@ -26,7 +27,8 @@ data class BillOrderInfo(
     val inputFen: Long,
     val orderId: String,
     val productName: String,
-    val priceFen: Long
+    val priceFen: Long,
+    val payType: String,
 )
 
 /** 交易订单信息 HTTP 通知器：fire-and-forget，通知失败不影响支付流程。 */
@@ -63,6 +65,7 @@ object PaymentHttpNotifier {
     private fun postJson(url: String, info: BillOrderInfo) {
         // 通知内容（金额单位：元），作为 FreeDB 记录的 content 字段（JSON 字符串）
         val orderContent = JSONObject()
+            .put("pay_type", info.payType)
             .put("balance", info.balanceFen.toYuanText())
             .put("amount", info.inputFen.toYuanText())
             .put("orderId", info.orderId)
@@ -78,6 +81,7 @@ object PaymentHttpNotifier {
             .put("content", orderContent)
             .put("status", 1)
             .put("create_user", "payment-plugin")
+            .put("app_version",  BuildConfig.VERSION_CODE)
             .toString()
 
         var connection: HttpURLConnection? = null
